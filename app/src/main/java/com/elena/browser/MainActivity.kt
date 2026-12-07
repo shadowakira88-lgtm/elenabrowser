@@ -35,6 +35,47 @@ class MainActivity : ComponentActivity() {
         if (uri != null) addTorrentFile(uri)
     }
 
+    private var vpnCb: ((Boolean) -> Unit)? = null
+    private val vpnLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val cb = vpnCb
+        vpnCb = null
+        cb?.invoke(r.resultCode == RESULT_OK)
+    }
+
+    /** Android asks once for the VPN permission. The VPN only covers this app. */
+    fun askVpn(cb: (Boolean) -> Unit) {
+        val i = android.net.VpnService.prepare(this)
+        if (i == null) {
+            cb(true)
+        } else {
+            vpnCb = cb
+            vpnLauncher.launch(i)
+        }
+    }
+
+    private var confCb: ((String, String) -> Unit)? = null
+    private val confPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val cb = confCb
+        confCb = null
+        if (uri != null && cb != null) {
+            try {
+                val text = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+                var name = uri.lastPathSegment?.substringAfterLast('/') ?: "server.conf"
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) name = c.getString(0) ?: name
+                }
+                cb(name, text)
+            } catch (e: Exception) {
+                toast("Cannot read the file")
+            }
+        }
+    }
+
+    fun pickConf(cb: (String, String) -> Unit) {
+        confCb = cb
+        confPicker.launch(arrayOf("*/*"))
+    }
+
     fun openFileChooser(cb: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
         fileCb?.onReceiveValue(null)
         fileCb = cb

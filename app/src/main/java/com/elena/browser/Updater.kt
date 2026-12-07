@@ -32,6 +32,7 @@ object Updater {
     private var lastCheck = 0L
     private const val REPO = "shadowakira88-lgtm/elenabrowser"
     private val http = OkHttpClient.Builder()
+        .dns(AppDns)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()

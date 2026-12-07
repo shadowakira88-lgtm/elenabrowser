@@ -44,6 +44,13 @@ data class Settings(
     val blockPopups: Boolean = true,
     val thirdPartyCookies: Boolean = true,
     val dest: Dest = Dest(localDir = defaultDownloadDir()),
+    val vpnBest: Boolean = true,
+    val vpnAuto: Boolean = false,
+    val vpnLast: String = "",
+    val dnsOn: Boolean = false,
+    val dnsPreset: String = "cloudflare",
+    val dnsDoh: Boolean = true,
+    val dnsCustom: String = "",
 )
 
 object Prefs {
@@ -73,6 +80,13 @@ object Prefs {
             blockPopups = sp.getBoolean("popups", d.blockPopups),
             thirdPartyCookies = sp.getBoolean("tp_cookies", d.thirdPartyCookies),
             dest = if (dest.localDir.isEmpty()) dest.copy(localDir = defaultDownloadDir()) else dest,
+            vpnBest = sp.getBoolean("vpn_best", d.vpnBest),
+            vpnAuto = sp.getBoolean("vpn_auto", d.vpnAuto),
+            vpnLast = sp.getString("vpn_last", "") ?: "",
+            dnsOn = sp.getBoolean("dns_on", d.dnsOn),
+            dnsPreset = sp.getString("dns_preset", d.dnsPreset) ?: d.dnsPreset,
+            dnsDoh = sp.getBoolean("dns_doh", d.dnsDoh),
+            dnsCustom = sp.getString("dns_custom", "") ?: "",
         )
     }
 
@@ -85,6 +99,9 @@ object Prefs {
             .putString("home", s.homepage).putBoolean("desktop", s.desktopDefault)
             .putBoolean("js", s.js).putBoolean("popups", s.blockPopups)
             .putBoolean("tp_cookies", s.thirdPartyCookies).putString("dest", s.dest.toJson().toString())
+            .putBoolean("vpn_best", s.vpnBest).putBoolean("vpn_auto", s.vpnAuto).putString("vpn_last", s.vpnLast)
+            .putBoolean("dns_on", s.dnsOn).putString("dns_preset", s.dnsPreset).putBoolean("dns_doh", s.dnsDoh)
+            .putString("dns_custom", s.dnsCustom)
             .apply()
     }
 

@@ -38,6 +38,7 @@ object Engine {
     private val lock = Any()
 
     val http: OkHttpClient = OkHttpClient.Builder()
+        .dns(AppDns)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)

@@ -132,6 +132,21 @@ for(var i=0;i<els.length&&i<12;i++){var e=els[i];var t=e.tagName;
 }
 return JSON.stringify(r)})"""
 
+/** On a video page the downloader reads the video information in the background, so the panel opens at once. */
+fun maybePrefetch(url: String) {
+    if (!Prefs.s.downloaderOn || !url.startsWith("http")) return
+    val h = hostOf(url).lowercase()
+    val p = android.net.Uri.parse(url).path ?: ""
+    val video = when {
+        h.contains("youtube.com") -> p.startsWith("/watch") || p.startsWith("/shorts/")
+        h == "youtu.be" -> p.length > 1
+        h.contains("instagram.com") -> p.startsWith("/reel") || p.startsWith("/p/") || p.startsWith("/tv/")
+        h.contains("tiktok.com") -> p.contains("/video/")
+        else -> false
+    }
+    if (video) YtCore.prefetch(url)
+}
+
 data class CtxHit(val link: String, val img: String, val video: String, val vkind: String, val poster: String, val text: String, val page: String, val title: String)
 
 @SuppressLint("ClickableViewAccessibility")
@@ -270,6 +285,7 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         tab.url = url
+        maybePrefetch(url)
         tab.refreshNav()
         if (!isReload && url != tab.lastStarted) {
             // a single-page site (YouTube, Instagram, TikTok) changed page without a full load

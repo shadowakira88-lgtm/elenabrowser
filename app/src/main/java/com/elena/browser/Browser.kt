@@ -46,7 +46,7 @@ class Tab(val id: Int, val incognito: Boolean) {
     fun displayTitle(): String = title.ifBlank { if (url.isBlank()) "New tab" else hostOf(url) }
 }
 
-enum class Screen { BROWSER, TABS, DOWNLOADS, BOOKMARKS, HISTORY, SETTINGS }
+enum class Screen { BROWSER, TABS, DOWNLOADS, BOOKMARKS, HISTORY, SETTINGS, VPN, DNS }
 
 /** All browser state shared between the web views and the Compose UI. */
 object Browser {
@@ -249,9 +249,9 @@ object Browser {
         }
     }
 
-    fun grabPage(tab: Tab, title: String, thumb: String?, fmt: String, dest: Dest) {
+    fun grabPage(tab: Tab, title: String, thumb: String?, fmt: String, dest: Dest, subs: String = "", alang: String = "") {
         checkStorage()
-        Downloads.enqueueYt(tab.url, title, thumb, fmt, dest, mapOf("Cookie-Page" to tab.url, "Referer" to tab.url))
+        Downloads.enqueueYt(tab.url, title, thumb, fmt, dest, mapOf("Cookie-Page" to tab.url, "Referer" to tab.url), subs, alang)
     }
 
     /** Download a link target. Plain files use HTTP; video pages go through yt-dlp. */

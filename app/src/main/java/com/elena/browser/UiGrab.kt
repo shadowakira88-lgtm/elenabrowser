@@ -75,7 +75,7 @@ private val videoSites = listOf(
     "vimeo.com", "dailymotion.com", "reddit.com", "twitch.tv", "pinterest.", "soundcloud.com", "bilibili.com", "threads.net",
 )
 
-private fun isVideoSite(url: String): Boolean {
+fun isVideoSite(url: String): Boolean {
     val h = hostOf(url).lowercase()
     return videoSites.any { h.contains(it) }
 }
@@ -221,6 +221,8 @@ private fun PageVideoCard(tab: Tab, dest: Dest, onClose: () -> Unit) {
     val known = remember(tab.url) { isVideoSite(tab.url) }
     var st by remember(tab.url) { mutableStateOf<GrabState>(if (known) GrabState.Loading else GrabState.Idle) }
     var fmt by remember(tab.url) { mutableStateOf("best") }
+    val subs = remember(tab.url) { mutableStateListOf<String>() }
+    var alang by remember(tab.url) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val engine by YtCore.state.collectAsState()
 
@@ -237,7 +239,7 @@ private fun PageVideoCard(tab: Tab, dest: Dest, onClose: () -> Unit) {
     LaunchedEffect(tab.url) { if (known) load() }
 
     fun start(title: String, thumb: String?) {
-        Browser.grabPage(tab, title, thumb, fmt, dest)
+        Browser.grabPage(tab, title, thumb, fmt, dest, if (fmt == "audio" && subs.isEmpty()) "" else subs.joinToString(","), alang)
         toast("Added to Downloads")
         onClose()
     }
@@ -255,7 +257,10 @@ private fun PageVideoCard(tab: Tab, dest: Dest, onClose: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(10.dp))
-                        Text(if (YtCore.ready) "Reading the page..." else engine, fontSize = 13.sp)
+                        Column {
+                            Text(if (YtCore.ready) "Reading the page..." else engine, fontSize = 13.sp)
+                            if (YtCore.ready) Text("The first time can take up to a minute.", fontSize = 11.sp, color = cs.onSurfaceVariant)
+                        }
                     }
                 }
                 is GrabState.Err -> {
@@ -282,15 +287,53 @@ private fun PageVideoCard(tab: Tab, dest: Dest, onClose: () -> Unit) {
                             if (sub.isNotEmpty()) Text(sub, fontSize = 11.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = fmt == "best", onClick = { fmt = "best" }, label = { Text("Best") })
-                        info.heights.filter { it in listOf(2160, 1440, 1080, 720, 480, 360, 240) }.forEach { h ->
-                            FilterChip(selected = fmt == "h:$h", onClick = { fmt = "h:$h" }, label = { Text("${h}p") })
-                        }
-                        FilterChip(selected = fmt == "audio", onClick = { fmt = "audio" }, label = { Text("Audio MP3") })
+                    Spacer(Modifier.height(10.dp))
+                    Text("Quality", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    fun sizeText(b: Long) = if (b > 0) "~" + fmtSize(b) else "size unknown"
+                    QualityRow("Best available", sizeText(info.videos.firstOrNull()?.size ?: 0), fmt == "best") { fmt = "best" }
+                    info.videos.filter { it.height >= 144 }.take(8).forEach { v ->
+                        val label = "${v.height}p" + if (v.fps > 30) " ${v.fps}fps" else ""
+                        QualityRow(label, sizeText(v.size), fmt == "h:${v.height}") { fmt = "h:${v.height}" }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    QualityRow("Audio only (MP3)", sizeText(info.audioSize), fmt == "audio") { fmt = "audio" }
+
+                    if (info.audios.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Sound language", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = alang.isEmpty(), onClick = { alang = "" }, label = { Text("Default") })
+                            info.audios.forEach { a ->
+                                FilterChip(selected = alang == a.code, onClick = { alang = a.code }, label = { Text(a.label) })
+                            }
+                        }
+                    }
+                    if (info.subs.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Subtitles (saved as .srt next to the video)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            info.subs.forEach { sb ->
+                                FilterChip(
+                                    selected = sb.code in subs,
+                                    onClick = { if (sb.code in subs) subs.remove(sb.code) else subs.add(sb.code) },
+                                    label = { Text(sb.name + if (sb.auto) " (auto)" else "") },
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                        Text("No subtitles are offered for this video.", fontSize = 11.sp, color = cs.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    val est = when {
+                        fmt == "audio" -> info.audioSize
+                        fmt.startsWith("h:") -> info.videos.firstOrNull { "h:${it.height}" == fmt }?.size ?: 0L
+                        else -> info.videos.firstOrNull()?.size ?: 0L
+                    }
+                    Text(
+                        if (est > 0) "Estimated size: ~" + fmtSize(est) else "Size is not known for this site",
+                        fontSize = 12.sp, color = cs.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
                     Button(onClick = { start(info.title, info.thumb) }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Filled.Download, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -299,5 +342,14 @@ private fun PageVideoCard(tab: Tab, dest: Dest, onClose: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QualityRow(label: String, size: String, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.RadioButton(selected = selected, onClick = onClick)
+        Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(size, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

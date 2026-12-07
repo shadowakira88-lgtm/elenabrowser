@@ -5,7 +5,10 @@ import android.webkit.CookieManager
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import org.json.JSONObject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -37,12 +40,23 @@ object Cookies {
     }
 }
 
+/** One video quality the person can choose. [size] is the estimated total (video plus sound); 0 = unknown. */
+data class YtVideoOpt(val height: Int, val fps: Int, val size: Long)
+
+data class YtSub(val code: String, val name: String, val auto: Boolean)
+
+data class YtAudio(val code: String, val label: String)
+
 data class YtInfo(
     val title: String,
     val thumb: String?,
     val duration: Long,
     val uploader: String?,
     val heights: List<Int>,
+    val videos: List<YtVideoOpt>,
+    val audioSize: Long,
+    val subs: List<YtSub>,
+    val audios: List<YtAudio>,
 )
 
 /** The yt-dlp engine (downloads from YouTube, Instagram, TikTok and 1000+ other sites). */
@@ -112,25 +126,124 @@ object YtCore {
         }
     }
 
-    suspend fun info(url: String): YtInfo = withContext(Dispatchers.IO) {
-        awaitReady()
-        val req = YoutubeDLRequest(url)
-        req.addOption("--no-playlist")
-        req.addOption("--socket-timeout", "20")
-        Cookies.file(url)?.let { req.addOption("--cookies", it.path) }
-        val inf = YoutubeDL.getInstance().getInfo(req)
-        val hs = HashSet<Int>()
-        inf.formats?.forEach { f ->
-            val h = (f.height as Int?) ?: 0
-            val vc = f.vcodec as String?
-            if (h >= 144 && vc != null && vc != "none") hs += h
+    private class Entry(val at: Long, val job: Deferred<YtInfo>)
+
+    private val infos = java.util.concurrent.ConcurrentHashMap<String, Entry>()
+
+    /** Where the page information of a link is kept, so the download does not have to read the page again. */
+    fun infoFile(url: String): File =
+        File(App.instance.filesDir, "ytinfo/" + Integer.toHexString(url.hashCode()) + ".json")
+
+    /** Options every yt-dlp run shares: a cache that survives restarts (much faster YouTube), in-app DNS, logins. */
+    fun common(req: YoutubeDLRequest, cookieUrl: String) {
+        req.addOption("--cache-dir", File(App.instance.noBackupFilesDir, "ytcache").also { it.mkdirs() }.path)
+        if (Prefs.s.dnsOn && AppProxy.port > 0) req.addOption("--proxy", "http://127.0.0.1:${AppProxy.port}")
+        Cookies.file(cookieUrl)?.let { req.addOption("--cookies", it.path) }
+    }
+
+    /** Starts reading the page in the background so the Download panel opens at once. */
+    fun prefetch(url: String) {
+        if (!ready) return
+        try {
+            start(url)
+        } catch (e: Throwable) {
         }
-        YtInfo(
-            title = (inf.title as String?) ?: hostOf(url),
-            thumb = inf.thumbnail as String?,
-            duration = ((inf.duration as Int?) ?: 0).toLong(),
-            uploader = inf.uploader as String?,
-            heights = hs.sortedDescending(),
+    }
+
+    private fun start(url: String): Deferred<YtInfo> {
+        val now = System.currentTimeMillis()
+        infos[url]?.let { if (now - it.at < 20 * 60_000L) return it.job }
+        val d = appScope.async(Dispatchers.IO) { load(url) }
+        infos[url] = Entry(now, d)
+        if (infos.size > 12) infos.entries.minByOrNull { it.value.at }?.let { infos.remove(it.key) }
+        return d
+    }
+
+    suspend fun info(url: String): YtInfo {
+        awaitReady()
+        val d = start(url)
+        return try {
+            d.await()
+        } catch (e: Throwable) {
+            infos.remove(url)
+            throw e
+        }
+    }
+
+    private fun load(url: String): YtInfo {
+        val req = YoutubeDLRequest(url)
+        req.addOption("--dump-single-json")
+        req.addOption("--no-playlist")
+        req.addOption("--skip-download")
+        req.addOption("--no-warnings")
+        req.addOption("--socket-timeout", "20")
+        common(req, url)
+        val out = YoutubeDL.getInstance().execute(req).out
+        val json = out.substring(out.indexOf('{').coerceAtLeast(0), out.lastIndexOf('}') + 1)
+        try {
+            infoFile(url).also { it.parentFile?.mkdirs() }.writeText(json)
+        } catch (e: Exception) {
+        }
+        return parseInfo(url, JSONObject(json))
+    }
+
+    private fun parseInfo(url: String, o: JSONObject): YtInfo {
+        val dur = o.optDouble("duration", 0.0).toLong()
+        class F(val h: Int, val fps: Int, val vc: String, val ac: String, val size: Long, val lang: String, val note: String)
+        val fs = ArrayList<F>()
+        o.optJSONArray("formats")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val f = arr.optJSONObject(i) ?: continue
+                val vc = f.optString("vcodec", "none").ifEmpty { "none" }
+                val ac = f.optString("acodec", "none").ifEmpty { "none" }
+                if (vc == "none" && ac == "none") continue
+                var size = f.optLong("filesize", 0)
+                if (size <= 0) size = f.optLong("filesize_approx", 0)
+                if (size <= 0) {
+                    val tbr = f.optDouble("tbr", 0.0)
+                    if (tbr > 0 && dur > 0) size = (tbr * 125.0 * dur).toLong()
+                }
+                fs.add(F(f.optInt("height", 0), f.optInt("fps", 0), vc, ac, size, f.optString("language", ""), f.optString("format_note", "")))
+            }
+        }
+        val audioOnly = fs.filter { it.vc == "none" }
+        val bestAudio = (audioOnly.filter { it.ac.startsWith("mp4a") }.maxByOrNull { it.size } ?: audioOnly.maxByOrNull { it.size })?.size ?: 0L
+        val videos = ArrayList<YtVideoOpt>()
+        for (h in fs.filter { it.vc != "none" && it.h >= 144 }.map { it.h }.distinct().sortedDescending()) {
+            val c = fs.filter { it.vc != "none" && it.h == h }
+            val pick = (c.filter { it.vc.startsWith("avc") || it.vc.contains("h264") }.ifEmpty { c }).maxByOrNull { it.size } ?: continue
+            val total = if (pick.size <= 0) 0L else pick.size + (if (pick.ac == "none") bestAudio else 0L)
+            videos.add(YtVideoOpt(h, c.maxOf { it.fps }, total))
+        }
+        val subs = ArrayList<YtSub>()
+        fun names(j: JSONObject?, auto: Boolean) {
+            j ?: return
+            for (k in j.keys()) {
+                if (auto && !k.endsWith("-orig")) continue
+                if (k == "live_chat") continue
+                val nm = j.optJSONArray(k)?.optJSONObject(0)?.optString("name", "") ?: ""
+                val label = nm.ifEmpty { java.util.Locale.forLanguageTag(k.removeSuffix("-orig")).displayName.ifEmpty { k } }
+                subs.add(YtSub(k, label, auto))
+            }
+        }
+        names(o.optJSONObject("subtitles"), false)
+        names(o.optJSONObject("automatic_captions"), true)
+        val audios = LinkedHashMap<String, YtAudio>()
+        for (f in audioOnly) {
+            if (f.lang.isEmpty() || audios.containsKey(f.lang)) continue
+            val name = java.util.Locale.forLanguageTag(f.lang).displayName.ifEmpty { f.lang }
+            audios[f.lang] = YtAudio(f.lang, name + if (f.note.contains("original", true)) " (original)" else "")
+        }
+        return YtInfo(
+            title = o.optString("title", "").ifEmpty { hostOf(url) },
+            thumb = o.optString("thumbnail", "").ifEmpty { null },
+            duration = dur,
+            uploader = o.optString("uploader", "").ifEmpty { null },
+            heights = videos.map { it.height },
+            videos = videos,
+            audioSize = if (dur > 0) dur * 30_000L else 0L,
+            subs = subs.sortedWith(compareBy({ it.auto }, { it.name })),
+            audios = if (audios.size >= 2) audios.values.toList() else emptyList(),
         )
     }
 
@@ -182,7 +295,11 @@ object YtJob {
         val work = Paths.work(id)
         work.mkdirs()
         val pid = "dl-$id"
-        val req = YoutubeDLRequest(it0.url)
+        val infoF = YtCore.infoFile(it0.url)
+        val useInfo = infoF.isFile && System.currentTimeMillis() - infoF.lastModified() < 4 * 3600_000L
+        val req = if (useInfo) YoutubeDLRequest(emptyList()) else YoutubeDLRequest(it0.url)
+        if (useInfo) req.addOption("--load-info-json", infoF.path)
+        Downloads.update(id) { copy(note = if (useInfo) "Starting..." else "Reading the page...") }
         req.addOption("--no-playlist")
         req.addOption("--newline")
         req.addOption("--no-mtime")
@@ -193,28 +310,34 @@ object YtJob {
         req.addOption("-N", "4")
         req.addOption("-o", File(work, "%(title).100s [%(id)s].%(ext)s").absolutePath)
         val fmt = it0.fmt
+        val ba = if (it0.alang.isNotEmpty()) "ba[language=${it0.alang}]/ba" else "ba"
         when {
             fmt == "audio" -> {
-                req.addOption("-f", "ba/b")
+                req.addOption("-f", "$ba/b")
                 req.addOption("-x")
                 req.addOption("--audio-format", "mp3")
                 req.addOption("--audio-quality", "0")
             }
             fmt.startsWith("h:") -> {
                 val h = fmt.removePrefix("h:").toIntOrNull() ?: 720
-                req.addOption("-f", "bv*[height<=$h]+ba/b[height<=$h]/b")
+                req.addOption("-f", "bv*[height<=$h]+$ba/b[height<=$h]/b")
                 req.addOption("-S", "res,vcodec:h264,acodec:m4a")
                 req.addOption("--merge-output-format", "mp4")
             }
             else -> {
-                req.addOption("-f", "bv*+ba/b")
+                req.addOption("-f", "bv*+$ba/b")
                 req.addOption("-S", "res,vcodec:h264,acodec:m4a")
                 req.addOption("--merge-output-format", "mp4")
             }
         }
+        if (it0.subs.isNotEmpty()) {
+            req.addOption("--write-subs")
+            req.addOption("--write-auto-subs")
+            req.addOption("--sub-langs", it0.subs)
+            req.addOption("--convert-subs", "srt")
+        }
         it0.headers["Referer"]?.let { req.addOption("--referer", it) }
-        val ck = it0.headers["Cookie-Page"] ?: it0.url
-        Cookies.file(ck)?.let { req.addOption("--cookies", it.path) }
+        YtCore.common(req, it0.headers["Cookie-Page"] ?: it0.url)
 
         var lastUpdate = 0L
         val reg = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion {
@@ -246,6 +369,7 @@ object YtJob {
             }
         } catch (e: Throwable) {
             currentCoroutineContext().ensureActive()
+            if (useInfo) infoF.delete() // the saved links may have expired: read the page again on the next try
             val msg = e.message ?: e.toString()
             val perm = YtCore.classify(msg)
             if (perm != null) throw Permanent(perm)

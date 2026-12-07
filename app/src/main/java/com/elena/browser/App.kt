@@ -22,6 +22,8 @@ class App : Application() {
         Notif.init(this)
         Engine.init(this)
         scope.launch(Dispatchers.IO) { YtCore.init(this@App) }
+        android.os.Handler(mainLooper).post { AppProxy.apply() }
+        Vpn.autoStart(this)
     }
 }
 

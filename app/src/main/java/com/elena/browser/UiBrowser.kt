@@ -10,6 +10,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -144,6 +147,8 @@ fun Root() {
                 Screen.BOOKMARKS -> BookmarksScreen()
                 Screen.HISTORY -> HistoryScreen()
                 Screen.SETTINGS -> SettingsScreen()
+                Screen.VPN -> VpnScreen()
+                Screen.DNS -> DnsScreen()
             }
         }
         if (custom != null) {
@@ -268,6 +273,7 @@ fun WebHost(tab: Tab) {
 
 @Composable
 fun TopBar(tab: Tab, focused: Boolean, setFocused: (Boolean) -> Unit, text: TextFieldValue, setText: (TextFieldValue) -> Unit) {
+    val act = LocalContext.current as MainActivity
     val fm = LocalFocusManager.current
     val fr = remember { FocusRequester() }
     var menu by remember { mutableStateOf(false) }
@@ -344,7 +350,23 @@ fun TopBar(tab: Tab, focused: Boolean, setFocused: (Boolean) -> Unit, text: Text
                 }
             }
         }
-        Spacer(Modifier.width(6.dp))
+        NetIcon(Icons.Filled.Security, "VPN", Vpn.active != null,
+            onTap = {
+                if (Vpn.active != null) Thread { Vpn.disconnect(act) }.start() else Browser.screen = Screen.VPN
+            },
+            onHold = { Browser.screen = Screen.VPN })
+        NetIcon(Icons.Filled.Dns, "DNS", Prefs.s.dnsOn,
+            onTap = {
+                if (Prefs.s.dnsOn) {
+                    Prefs.update { it.copy(dnsOn = false) }
+                    AppDns.clearCache()
+                    AppProxy.apply()
+                } else {
+                    Browser.screen = Screen.DNS
+                }
+            },
+            onHold = { Browser.screen = Screen.DNS })
+        Spacer(Modifier.width(4.dp))
         Box(
             Modifier.size(34.dp).border(BorderStroke(2.dp, cs.onSurface), RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))
                 .clickable { Browser.screen = Screen.TABS },
@@ -596,5 +618,23 @@ fun HomePage(tab: Tab) {
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+/** Small round button next to the address bar: dim when off, bright when on. Tap a bright one to switch it off. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun NetIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, on: Boolean, onTap: () -> Unit, onHold: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(38.dp).clip(androidx.compose.foundation.shape.CircleShape)
+            .background(if (on) cs.primaryContainer else Color.Transparent)
+            .combinedClickable(onClick = onTap, onLongClick = onHold),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon, contentDescription = if (on) "$name is on. Tap to turn off" else "$name is off. Tap to set up",
+            tint = if (on) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.45f), modifier = Modifier.size(22.dp),
+        )
     }
 }

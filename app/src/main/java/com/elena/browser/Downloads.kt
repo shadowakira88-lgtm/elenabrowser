@@ -31,6 +31,9 @@ data class DlItem(
     val fileName: String? = null,
     val etag: String? = null,
     val fmt: String = "best",
+    /** Subtitle languages to save next to the video (comma separated), and the wanted audio language. */
+    val subs: String = "",
+    val alang: String = "",
     /** True once the data is complete on this phone (in the work folder) and only has to be delivered. */
     val fetched: Boolean = false,
     val staged: List<String> = emptyList(),
@@ -49,7 +52,7 @@ data class DlItem(
             .put("thumb", thumb ?: JSONObject.NULL).put("st", st.name).put("done", done).put("total", total)
             .put("err", err ?: JSONObject.NULL).put("dest", dest.toJson()).put("headers", h)
             .put("fileName", fileName ?: JSONObject.NULL).put("etag", etag ?: JSONObject.NULL)
-            .put("fmt", fmt).put("fetched", fetched).put("staged", JSONArray(staged)).put("sent", sent)
+            .put("fmt", fmt).put("subs", subs).put("alang", alang).put("fetched", fetched).put("staged", JSONArray(staged)).put("sent", sent)
             .put("sentBytes", sentBytes).put("outs", JSONArray(outs)).put("created", created)
     }
 
@@ -77,6 +80,8 @@ data class DlItem(
                 fileName = o.optStr("fileName"),
                 etag = o.optStr("etag"),
                 fmt = o.optString("fmt", "best"),
+                subs = o.optString("subs", ""),
+                alang = o.optString("alang", ""),
                 fetched = o.optBoolean("fetched"),
                 staged = o.optJSONArray("staged").strings(),
                 sent = o.optInt("sent"),
@@ -196,9 +201,11 @@ object Downloads {
         fmt: String,
         dest: Dest = Prefs.s.dest,
         headers: Map<String, String> = emptyMap(),
+        subs: String = "",
+        alang: String = "",
     ): String {
         val id = newId()
-        add(DlItem(id = id, kind = Kind.YT, url = url, title = title.ifBlank { hostOf(url) }, thumb = thumb, dest = dest, fmt = fmt, headers = headers))
+        add(DlItem(id = id, kind = Kind.YT, url = url, title = title.ifBlank { hostOf(url) }, thumb = thumb, dest = dest, fmt = fmt, headers = headers, subs = subs, alang = alang))
         Engine.kick()
         return id
     }
