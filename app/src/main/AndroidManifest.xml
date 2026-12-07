@@ -25,7 +25,7 @@
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
 
-    <!-- Lets this app read the paired devices of ElenaExplorer (same signing key only) -->
+    <!-- Lets this app read the paired devices of Shadow Explorer (same signing key only) -->
     <uses-permission android:name="com.elena.explorer.permission.PEERS" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />

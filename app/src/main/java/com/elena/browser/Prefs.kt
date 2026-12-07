@@ -8,7 +8,7 @@ import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Where finished downloads go: a folder on this phone, or a folder on a phone paired in ElenaExplorer. */
+/** Where finished downloads go: a folder on this phone, or a folder on a phone paired in Shadow Explorer. */
 data class Dest(
     val kind: String = "local",
     val localDir: String = "",

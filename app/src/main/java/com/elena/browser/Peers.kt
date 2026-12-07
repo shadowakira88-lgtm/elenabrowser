@@ -29,14 +29,14 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
-/** A phone paired in ElenaExplorer. [addrs] are "host:port". */
+/** A phone paired in Shadow Explorer. [addrs] are "host:port". */
 data class Peer(val id: String, val name: String, val token: String, val fp: String, val addrs: List<String>)
 
 data class RemoteEntry(val name: String, val path: String, val dir: Boolean)
 
 class PeerException(msg: String, val status: Int = 0) : IOException(msg)
 
-/** Reads the paired devices of ElenaExplorer (same signing key) and talks to their file server. */
+/** Reads the paired devices of Shadow Explorer (same signing key) and talks to their file server. */
 object Peers {
     private val uri = Uri.parse("content://com.elena.explorer.peers")
 
@@ -45,11 +45,11 @@ object Peers {
         val raw = try {
             ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getString(0) else "[]"
-            } ?: throw PeerException("ElenaExplorer is not installed. Install it with ElenaInstaller and pair your phones first.")
+            } ?: throw PeerException("Shadow Explorer is not installed. Install it with ElenaInstaller and pair your phones first.")
         } catch (e: SecurityException) {
-            throw PeerException("Elena Browser may not read the paired devices yet. Install ElenaExplorer first, then reinstall or update Elena Browser.")
+            throw PeerException("Elena Browser may not read the paired devices yet. Install Shadow Explorer first, then reinstall or update Elena Browser.")
         } catch (e: IllegalArgumentException) {
-            throw PeerException("ElenaExplorer is not installed. Install it with ElenaInstaller and pair your phones first.")
+            throw PeerException("Shadow Explorer is not installed. Install it with ElenaInstaller and pair your phones first.")
         }
         return try {
             val a = JSONArray(raw)
@@ -59,7 +59,7 @@ object Peers {
                 Peer(o.getString("id"), o.getString("n"), o.getString("t"), o.getString("f"), (0 until ad.length()).map { i -> ad.getString(i) })
             }
         } catch (e: Exception) {
-            throw PeerException("Could not read the paired devices from ElenaExplorer")
+            throw PeerException("Could not read the paired devices from Shadow Explorer")
         }
     }
 
@@ -119,7 +119,7 @@ object PeerClient {
         val c = client(p).newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
         val req = Request.Builder().url(url(hp, "info", emptyList())).header("X-Token", p.token).build()
         c.newCall(req).execute().use { r ->
-            if (r.code == 401) throw PeerException("Access denied. Pair this device again in ElenaExplorer.", 401)
+            if (r.code == 401) throw PeerException("Access denied. Pair this device again in Shadow Explorer.", 401)
             if (!r.isSuccessful) throw PeerException("HTTP ${r.code}", r.code)
             return JSONObject(r.body?.string() ?: "{}")
         }
@@ -128,14 +128,14 @@ object PeerClient {
     /** Finds a working address of the device (all tried in parallel). */
     fun base(p: Peer, force: Boolean = false): String {
         if (!force) lastGood[p.id]?.let { return it }
-        if (p.addrs.isEmpty()) throw PeerException("${p.name} has no known address. Open ElenaExplorer on both phones.")
+        if (p.addrs.isEmpty()) throw PeerException("${p.name} has no known address. Open Shadow Explorer on both phones.")
         val tasks = p.addrs.map { a -> Callable { ping(p, a); a } }
         val res = try {
             pool.invokeAny(tasks)
         } catch (e: ExecutionException) {
             val cause = e.cause
             if (cause is PeerException && cause.status == 401) throw cause
-            throw PeerException("Cannot reach ${p.name} (${cause?.message ?: "no answer"}). Is it online and sharing in ElenaExplorer?")
+            throw PeerException("Cannot reach ${p.name} (${cause?.message ?: "no answer"}). Is it online and sharing in Shadow Explorer?")
         }
         lastGood[p.id] = res
         return res
@@ -154,7 +154,7 @@ object PeerClient {
                     val txt = try { r.body?.string() ?: "" } catch (e: Exception) { "" }
                     r.close()
                     val msg = try { JSONObject(txt).optString("error", "HTTP $code") } catch (e: Exception) { "HTTP $code" }
-                    if (code == 401) throw PeerException("Access denied. Pair this device again in ElenaExplorer.", 401)
+                    if (code == 401) throw PeerException("Access denied. Pair this device again in Shadow Explorer.", 401)
                     throw PeerException(msg, code)
                 }
                 return r

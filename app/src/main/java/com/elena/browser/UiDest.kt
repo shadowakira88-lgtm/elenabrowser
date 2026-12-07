@@ -54,7 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Pick where downloads go: a folder on this phone, or a folder on a phone paired in ElenaExplorer. */
+/** Pick where downloads go: a folder on this phone, or a folder on a phone paired in Shadow Explorer. */
 @Composable
 fun DestPicker(initial: Dest, onDismiss: () -> Unit, onPick: (Dest) -> Unit) {
     val ctx = LocalContext.current
@@ -151,7 +151,7 @@ fun DestPicker(initial: Dest, onDismiss: () -> Unit, onPick: (Dest) -> Unit) {
                     )
                 } else if (peers.isEmpty()) {
                     Text(
-                        "No paired phones yet. Pair them in ElenaExplorer and they will show up here.",
+                        "No paired phones yet. Pair them in Shadow Explorer and they will show up here.",
                         fontSize = 12.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }

@@ -250,7 +250,7 @@ object Engine {
             Peers.find(app, it.dest.peerId)
         } catch (e: PeerException) {
             throw Permanent(e.message ?: "Cannot read paired devices")
-        } ?: throw Permanent("The paired device '${it.dest.peerName}' was not found. Pair it again in ElenaExplorer.")
+        } ?: throw Permanent("The paired device '${it.dest.peerName}' was not found. Pair it again in Shadow Explorer.")
         val files = flatten(it.staged.map { File(it) })
         val totalBytes = files.sumOf { f -> f.first.length() }
         var sentBytes = it.sentBytes

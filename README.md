@@ -9,7 +9,7 @@ A Chrome-like Android browser with a built-in downloader.
   - Torrent and magnet links.
 - Every download can be paused and **continues where it stopped** (HTTP range resume, yt-dlp part files,
   torrent re-check). It waits for the network and retries by itself.
-- Save to a folder on this phone **or on a phone paired in ElenaExplorer**.
+- Save to a folder on this phone **or on a phone paired in Shadow Explorer**.
 - Updates itself from Settings, and is listed in ElenaInstaller.
 
 ## Build
