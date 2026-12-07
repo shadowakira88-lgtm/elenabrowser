@@ -117,6 +117,58 @@ class ScanBridge(private val tab: Tab) {
     }
 }
 
+private const val HIT_JS = """(function(x,y){
+var vv=window.visualViewport,sc=window.devicePixelRatio*(vv?vv.scale:1);
+var cx=x/sc+(vv?vv.offsetLeft:0),cy=y/sc+(vv?vv.offsetTop:0);
+var els=document.elementsFromPoint(cx,cy),r={};
+function abs(u){try{return new URL(u,document.baseURI).href}catch(e){return ''}}
+for(var i=0;i<els.length&&i<12;i++){var e=els[i];var t=e.tagName;
+ if(!r.video&&(t=='VIDEO'||t=='AUDIO')){var v=e.currentSrc||e.src||'';if(!v){var so=e.querySelector('source');if(so)v=so.src}
+  r.video=abs(v);r.vkind=t=='AUDIO'?'audio':'video';r.poster=e.poster?abs(e.poster):''}
+ if(!r.img&&t=='IMG'){r.img=abs(e.currentSrc||e.src||'')}
+ if(!r.img&&t=='image'){r.img=abs(e.href&&e.href.baseVal||'')}
+ if(!r.img){var bg=getComputedStyle(e).backgroundImage;var m=bg&&bg.match(/url\(["']?([^"')]+)["']?\)/);if(m&&m[1].indexOf('data:')!=0)r.img=abs(m[1])}
+ if(!r.link){var a=e.closest&&e.closest('a[href]');if(a&&a.href.indexOf('javascript:')!=0){r.link=a.href;r.text=(a.innerText||a.title||'').trim().slice(0,80)}}
+}
+return JSON.stringify(r)})"""
+
+data class CtxHit(val link: String, val img: String, val video: String, val vkind: String, val poster: String, val text: String, val page: String, val title: String)
+
+@SuppressLint("ClickableViewAccessibility")
+private fun setupLongPress(wv: WebView, tab: Tab) {
+    val pt = FloatArray(2)
+    wv.setOnTouchListener { _, ev ->
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            pt[0] = ev.x
+            pt[1] = ev.y
+        }
+        false
+    }
+    wv.setOnLongClickListener { _ ->
+        val hit = wv.hitTestResult
+        val nativeImg = if (hit.type == WebView.HitTestResult.IMAGE_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) hit.extra ?: "" else ""
+        val nativeLink = if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) hit.extra ?: "" else ""
+        wv.evaluateJavascript("$HIT_JS(${pt[0]},${pt[1]})") { raw ->
+            try {
+                val str = org.json.JSONTokener(raw).nextValue() as? String ?: "{}"
+                val o = org.json.JSONObject(str)
+                val c = CtxHit(
+                    link = o.optString("link").ifEmpty { if (nativeLink.startsWith("http")) nativeLink else "" },
+                    img = o.optString("img").ifEmpty { if (nativeImg.startsWith("http")) nativeImg else "" },
+                    video = o.optString("video"), vkind = o.optString("vkind", "video"), poster = o.optString("poster"),
+                    text = o.optString("text"), page = tab.url, title = tab.title,
+                )
+                if (c.link.isNotEmpty() || c.img.isNotEmpty() || c.video.isNotEmpty() || str.contains("\"vkind\"")) {
+                    wv.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    mainHandler.post { Browser.ctxHit = c }
+                }
+            } catch (e: Exception) {
+            }
+        }
+        false
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 fun createWebView(a: Activity, tab: Tab): WebView {
     computeUas(a)
@@ -153,6 +205,7 @@ fun createWebView(a: Activity, tab: Tab): WebView {
     wv.webViewClient = ElenaClient(a, tab)
     wv.webChromeClient = ElenaChrome(a, tab)
     tab.webView = wv
+    setupLongPress(wv, tab)
     applyUa(tab)
     return wv
 }

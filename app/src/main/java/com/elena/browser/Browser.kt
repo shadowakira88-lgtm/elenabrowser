@@ -60,6 +60,7 @@ object Browser {
     var grabOpen by mutableStateOf(false)
     var addTorrent by mutableStateOf(false)
     var storageAsk by mutableStateOf(false)
+    var ctxHit by mutableStateOf<CtxHit?>(null)
     var act: MainActivity? = null
     private var nextId = 1
 
@@ -251,5 +252,16 @@ object Browser {
     fun grabPage(tab: Tab, title: String, thumb: String?, fmt: String, dest: Dest) {
         checkStorage()
         Downloads.enqueueYt(tab.url, title, thumb, fmt, dest, mapOf("Cookie-Page" to tab.url, "Referer" to tab.url))
+    }
+
+    /** Download a link target. Plain files use HTTP; video pages go through yt-dlp. */
+    fun grabLink(tab: Tab, url: String, asPage: Boolean, fmt: String = "best") {
+        checkStorage()
+        if (asPage) {
+            Downloads.enqueueYt(url, hostOf(url), null, fmt, Prefs.s.dest, mapOf("Cookie-Page" to url, "Referer" to tab.url))
+        } else {
+            grabMedia(tab, MediaItem(url, "file"), Prefs.s.dest)
+        }
+        toast("Added to Downloads")
     }
 }

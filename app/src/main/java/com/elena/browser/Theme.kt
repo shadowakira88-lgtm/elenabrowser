@@ -2,6 +2,7 @@ package com.elena.browser
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -45,5 +46,8 @@ private val Light = lightColorScheme(
 
 @Composable
 fun ElenaTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+    val cs = if (isSystemInDarkTheme()) Dark else Light
+    MaterialTheme(colorScheme = cs) {
+        Surface(color = cs.background, contentColor = cs.onBackground, content = content)
+    }
 }

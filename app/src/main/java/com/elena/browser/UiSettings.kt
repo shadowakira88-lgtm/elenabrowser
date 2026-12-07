@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +50,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+
+private fun openSys(ctx: Context, i: Intent) {
+    try {
+        ctx.startActivity(i)
+    } catch (e: Exception) {
+        try {
+            ctx.startActivity(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e2: Exception) {
+            toast("Open Android Settings > Apps > Elena Browser")
+        }
+    }
+}
 
 @Composable
 private fun Section(title: String) {
@@ -90,6 +103,13 @@ fun SettingsScreen() {
     var engineDialog by remember { mutableStateOf(false) }
     var homeDialog by remember { mutableStateOf(false) }
     var clearDialog by remember { mutableStateOf(false) }
+    var permTick by remember { mutableStateOf(0) }
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) permTick++ }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopTitle("Settings", { Browser.screen = Screen.BROWSER })
@@ -102,7 +122,10 @@ fun SettingsScreen() {
                     s.downloaderOn,
                 ) { v ->
                     Prefs.update { it.copy(downloaderOn = v) }
-                    if (v) Browser.current()?.webView?.reload()
+                    if (v) {
+                        Browser.checkStorage()
+                        Browser.current()?.webView?.reload()
+                    }
                 }
                 SwitchRow(
                     "Use my logged-in sessions",
@@ -131,9 +154,6 @@ fun SettingsScreen() {
                         Engine.kick()
                     }) { Icon(Icons.Filled.Add, contentDescription = "More") }
                 }
-                if (!Perm.hasStorage(ctx)) {
-                    ClickRow("Allow file access", "Needed to save downloads into your folders") { Browser.storageAsk = true }
-                }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Text("Downloader engine (yt-dlp)", fontSize = 15.sp)
                     Text(
@@ -156,6 +176,27 @@ fun SettingsScreen() {
                         }
                     }
                     ytMsg?.let { Text(it, fontSize = 12.sp, color = cs.primary) }
+                }
+                HorizontalDivider(Modifier.padding(top = 8.dp))
+
+                Section("Permissions")
+                Text(
+                    "Switch these on so downloads work properly. Tap a switch to open the Android screen, then come back.",
+                    fontSize = 12.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                key(permTick) {
+                    SwitchRow("Access to files", "Save downloads into your folders and send them to other phones.", Perm.hasStorage(ctx)) {
+                        Browser.storageAsk = true
+                    }
+                    SwitchRow("Notifications", "Show download progress and when a download is finished.", Perm.hasNotifications(ctx)) {
+                        openSys(ctx, Perm.notificationIntent(ctx))
+                    }
+                    SwitchRow("No battery limit", "Lets long downloads keep going with the screen off.", Perm.unrestrictedBattery(ctx)) {
+                        openSys(ctx, Perm.batteryIntent())
+                    }
+                    SwitchRow("Install updates", "Lets Elena Browser install its own updates.", Perm.canInstall(ctx)) {
+                        openSys(ctx, Perm.installIntent(ctx))
+                    }
                 }
                 HorizontalDivider(Modifier.padding(top = 8.dp))
 

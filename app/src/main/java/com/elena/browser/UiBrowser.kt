@@ -178,6 +178,7 @@ fun Root() {
             dismissButton = { TextButton(onClick = { Browser.storageAsk = false }) { Text("Later") } },
         )
     }
+    Browser.ctxHit?.let { CtxMenu(it) { Browser.ctxHit = null } }
     if (Browser.addTorrent) AddTorrentDialog()
 }
 
