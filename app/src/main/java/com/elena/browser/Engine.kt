@@ -161,6 +161,7 @@ object Engine {
                 throw e
             } catch (e: Throwable) {
                 currentCoroutineContext().ensureActive()
+                AppLog.e("download", "${it.kind} ${it.url} (${it.fmt}) failed, try $noProgress", e)
                 if (e is Permanent) {
                     Downloads.update(id) { copy(st = St.FAILED, err = e.message, speed = 0, eta = -1, note = null) }
                     Notif.failed(Downloads.get(id))

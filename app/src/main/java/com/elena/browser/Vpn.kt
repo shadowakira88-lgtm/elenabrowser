@@ -77,8 +77,10 @@ object Vpn {
             b.setState(tunnel, Tunnel.State.UP, cfg)
             active = name
             Prefs.update { it.copy(vpnLast = name) }
+            AppLog.add("vpn", "connected $name")
             null
         } catch (e: Exception) {
+            AppLog.e("vpn", "connect $name failed", e)
             "Could not connect: ${e.message ?: e}"
         }
     }

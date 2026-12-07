@@ -220,6 +220,14 @@ fun SettingsScreen() {
                 }
                 HorizontalDivider(Modifier.padding(top = 8.dp))
 
+                Section("Help")
+                ClickRow("Share log", "Send the log to Elena when something goes wrong") { AppLog.share(ctx) }
+                ClickRow("Clear log", "Start with an empty log before you try again") {
+                    AppLog.clear()
+                    toast("Log cleared")
+                }
+                HorizontalDivider(Modifier.padding(top = 8.dp))
+
                 Section("About and updates")
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text("Elena Browser ${BuildConfig.VERSION_NAME}", fontSize = 15.sp)

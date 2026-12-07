@@ -180,8 +180,16 @@ object YtCore {
         req.addOption("--skip-download")
         req.addOption("--no-warnings")
         req.addOption("--socket-timeout", "20")
+        req.addOption("--verbose")
         common(req, url)
-        val out = YoutubeDL.getInstance().execute(req).out
+        AppLog.add("yt-info", "reading $url")
+        val out = try {
+            YoutubeDL.getInstance().execute(req).out
+        } catch (e: Throwable) {
+            AppLog.e("yt-info", "failed for $url", e)
+            throw e
+        }
+        AppLog.add("yt-info", "ok, ${out.length} bytes")
         val json = out.substring(out.indexOf('{').coerceAtLeast(0), out.lastIndexOf('}') + 1)
         try {
             infoFile(url).also { it.parentFile?.mkdirs() }.writeText(json)
@@ -305,6 +313,8 @@ object YtJob {
         val req = if (useInfo) YoutubeDLRequest(emptyList()) else YoutubeDLRequest(it0.url)
         if (useInfo) req.addOption("--load-info-json", infoF.path)
         Downloads.update(id) { copy(note = if (useInfo) "Starting..." else "Reading the page...") }
+        AppLog.add("yt", "start ${it0.url} fmt=${it0.fmt} subs=${it0.subs} alang=${it0.alang} savedInfo=$useInfo")
+        req.addOption("--verbose")
         req.addOption("--no-playlist")
         req.addOption("--newline")
         req.addOption("--no-mtime")

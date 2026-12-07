@@ -121,6 +121,7 @@ fun DownloadsScreen() {
                     DropdownMenuItem(text = { Text("Pause all") }, onClick = { Engine.pauseAll(); menu = false })
                     DropdownMenuItem(text = { Text("Resume all") }, onClick = { Engine.resumeAll(); menu = false })
                     DropdownMenuItem(text = { Text("Clear finished") }, onClick = { Engine.clearFinished(); menu = false })
+                    DropdownMenuItem(text = { Text("Share log") }, onClick = { AppLog.share(ctx); menu = false })
                     DropdownMenuItem(text = { Text("Settings") }, onClick = { Browser.screen = Screen.SETTINGS; menu = false })
                 }
             }
@@ -206,6 +207,9 @@ private fun DownloadRow(d: DlItem) {
             }
             if (d.err != null && (d.st == St.FAILED || d.st == St.WAITING)) {
                 Text(d.err, fontSize = 11.sp, color = if (d.st == St.FAILED) cs.error else cs.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (d.st == St.FAILED) {
+                    androidx.compose.material3.TextButton(onClick = { AppLog.share(ctx) }) { Text("Share log", fontSize = 12.sp) }
+                }
             }
         }
         when {

@@ -179,6 +179,7 @@ private fun setupLongPress(wv: WebView, tab: Tab) {
                 )
                 val found = c.link.isNotEmpty() || c.img.isNotEmpty() || c.video.isNotEmpty() || str.contains("\"vkind\"") ||
                     c.frame.isNotEmpty() || c.player
+                AppLog.add("press", "found=$found link=${c.link.take(80)} img=${c.img.take(80)} video=${c.video.take(80)} frame=${c.frame.take(80)} player=${c.player}")
                 if (found) {
                     wv.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                     mainHandler.post { Browser.ctxHit = c }

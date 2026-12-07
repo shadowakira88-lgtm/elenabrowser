@@ -270,6 +270,8 @@ private fun PageVideoCard(tab: Tab, dest: Dest, onClose: () -> Unit) {
                         OutlinedButton(onClick = { load() }) { Text("Try again") }
                         OutlinedButton(onClick = { start(tab.title, null) }) { Text("Download anyway") }
                     }
+                    val shareCtx = LocalContext.current
+                    TextButton(onClick = { AppLog.share(shareCtx) }) { Text("Share log") }
                 }
                 is GrabState.Ready -> {
                     val info = s.info

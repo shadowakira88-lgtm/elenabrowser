@@ -17,6 +17,12 @@ class App : Application() {
         super.onCreate()
         instance = this
         Prefs.init(this)
+        val old = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            AppLog.add("CRASH", "${t.name}: " + android.util.Log.getStackTraceString(e))
+            old?.uncaughtException(t, e)
+        }
+        AppLog.add("app", "started ${BuildConfig.VERSION_NAME}")
         Store.init(this)
         Downloads.init(this)
         Notif.init(this)
