@@ -135,13 +135,42 @@ object YtCore {
         File(App.instance.filesDir, "ytinfo/" + Integer.toHexString(url.hashCode()) + ".json")
 
     /** Options every yt-dlp run shares: a cache that survives restarts (much faster YouTube), in-app DNS, logins. */
-    fun common(req: YoutubeDLRequest, cookieUrl: String) {
+    fun common(req: YoutubeDLRequest, cookieUrl: String, noProxy: Boolean = false, noUa: Boolean = false) {
         req.addOption("--cache-dir", File(App.instance.noBackupFilesDir, "ytcache").also { it.mkdirs() }.path)
-        if (Prefs.s.dnsOn && AppProxy.port > 0) req.addOption("--proxy", "http://127.0.0.1:${AppProxy.port}")
+        if (!noProxy && Prefs.s.dnsOn && AppProxy.port > 0) req.addOption("--proxy", "http://127.0.0.1:${AppProxy.port}")
         Cookies.file(cookieUrl)?.let { req.addOption("--cookies", it.path) }
         // Sites that refuse unknown clients (403) accept the same identity as this browser. YouTube keeps its own.
         val h = hostOf(cookieUrl).lowercase()
-        if (!h.contains("youtube.") && !h.contains("youtu.be")) webUa?.let { req.addOption("--user-agent", it) }
+        if (!noUa && !h.contains("youtube.") && !h.contains("youtu.be")) webUa?.let { req.addOption("--user-agent", it) }
+    }
+
+    /**
+     * Some sites answer 403 to one way of asking and not to another. When that happens the page is asked again
+     * without the in-app DNS proxy, without the browser identity, and without both. Every attempt goes in the log.
+     */
+    fun <T> retry403(tag: String, active: () -> Boolean, run: (noProxy: Boolean, noUa: Boolean) -> T): T {
+        val proxy = Prefs.s.dnsOn && AppProxy.port > 0
+        val variants = ArrayList<Pair<Boolean, Boolean>>()
+        variants.add(false to false)
+        if (proxy) variants.add(true to false)
+        variants.add(false to true)
+        if (proxy) variants.add(true to true)
+        var last: Throwable? = null
+        for ((np, nu) in variants) {
+            if (!active()) break
+            try {
+                val r = run(np, nu)
+                if (np || nu) AppLog.add(tag, "worked with noProxy=$np noUa=$nu")
+                return r
+            } catch (e: Throwable) {
+                last = e
+                val m = (e.message ?: "").lowercase()
+                AppLog.add(tag, "attempt noProxy=$np noUa=$nu failed:\n${e.message}")
+                val is403 = "unable to download webpage" in m && ("http error 403" in m || "forbidden" in m)
+                if (!is403) throw e
+            }
+        }
+        throw last ?: IOException("Cancelled")
     }
 
     /** Starts reading the page in the background so the Download panel opens at once. */
@@ -174,17 +203,19 @@ object YtCore {
     }
 
     private fun load(url: String): YtInfo {
-        val req = YoutubeDLRequest(url)
-        req.addOption("--dump-single-json")
-        req.addOption("--no-playlist")
-        req.addOption("--skip-download")
-        req.addOption("--no-warnings")
-        req.addOption("--socket-timeout", "20")
-        req.addOption("--verbose")
-        common(req, url)
         AppLog.add("yt-info", "reading $url")
         val out = try {
-            YoutubeDL.getInstance().execute(req).out
+            retry403("yt-info", { true }) { np, nu ->
+                val req = YoutubeDLRequest(url)
+                req.addOption("--dump-single-json")
+                req.addOption("--no-playlist")
+                req.addOption("--skip-download")
+                req.addOption("--no-warnings")
+                req.addOption("--socket-timeout", "20")
+                req.addOption("--verbose")
+                common(req, url, np, nu)
+                YoutubeDL.getInstance().execute(req).out
+            }
         } catch (e: Throwable) {
             AppLog.e("yt-info", "failed for $url", e)
             throw e
@@ -310,49 +341,54 @@ object YtJob {
         val pid = "dl-$id"
         val infoF = YtCore.infoFile(it0.url)
         val useInfo = infoF.isFile && System.currentTimeMillis() - infoF.lastModified() < 4 * 3600_000L
-        val req = if (useInfo) YoutubeDLRequest(emptyList()) else YoutubeDLRequest(it0.url)
-        if (useInfo) req.addOption("--load-info-json", infoF.path)
         Downloads.update(id) { copy(note = if (useInfo) "Starting..." else "Reading the page...") }
         AppLog.add("yt", "start ${it0.url} fmt=${it0.fmt} subs=${it0.subs} alang=${it0.alang} savedInfo=$useInfo")
-        req.addOption("--verbose")
-        req.addOption("--no-playlist")
-        req.addOption("--newline")
-        req.addOption("--no-mtime")
-        req.addOption("--windows-filenames")
-        req.addOption("--retries", "10")
-        req.addOption("--fragment-retries", "10")
-        req.addOption("--socket-timeout", "30")
-        req.addOption("-N", "4")
-        req.addOption("-o", File(work, "%(title).100s [%(id)s].%(ext)s").absolutePath)
-        val fmt = it0.fmt
-        val ba = if (it0.alang.isNotEmpty()) "ba[language=${it0.alang}]/ba" else "ba"
-        when {
-            fmt == "audio" -> {
-                req.addOption("-f", "$ba/b")
-                req.addOption("-x")
-                req.addOption("--audio-format", "mp3")
-                req.addOption("--audio-quality", "0")
+
+        fun build(np: Boolean, nu: Boolean): YoutubeDLRequest {
+            val req = if (useInfo) YoutubeDLRequest(emptyList()) else YoutubeDLRequest(it0.url)
+            if (useInfo) req.addOption("--load-info-json", infoF.path)
+            req.addOption("--verbose")
+            req.addOption("--no-playlist")
+            req.addOption("--newline")
+            req.addOption("--no-mtime")
+            req.addOption("--windows-filenames")
+            req.addOption("--retries", "10")
+            req.addOption("--fragment-retries", "10")
+            req.addOption("--socket-timeout", "30")
+            req.addOption("-N", "4")
+            req.addOption("-o", File(work, "%(title).100s [%(id)s].%(ext)s").absolutePath)
+            val fmt = it0.fmt
+            val ba = if (it0.alang.isNotEmpty()) "ba[language=${it0.alang}]/ba" else "ba"
+            when {
+                fmt == "audio" -> {
+                    req.addOption("-f", "$ba/b")
+                    req.addOption("-x")
+                    req.addOption("--audio-format", "mp3")
+                    req.addOption("--audio-quality", "0")
+                }
+                fmt.startsWith("h:") -> {
+                    val h = fmt.removePrefix("h:").toIntOrNull() ?: 720
+                    req.addOption("-f", "bv*[height<=$h]+$ba/b[height<=$h]/b")
+                    req.addOption("-S", "res,vcodec:h264,acodec:m4a")
+                    req.addOption("--merge-output-format", "mp4")
+                }
+                else -> {
+                    req.addOption("-f", "bv*+$ba/b")
+                    req.addOption("-S", "res,vcodec:h264,acodec:m4a")
+                    req.addOption("--merge-output-format", "mp4")
+                }
             }
-            fmt.startsWith("h:") -> {
-                val h = fmt.removePrefix("h:").toIntOrNull() ?: 720
-                req.addOption("-f", "bv*[height<=$h]+$ba/b[height<=$h]/b")
-                req.addOption("-S", "res,vcodec:h264,acodec:m4a")
-                req.addOption("--merge-output-format", "mp4")
+            if (it0.subs.isNotEmpty()) {
+                req.addOption("--write-subs")
+                req.addOption("--write-auto-subs")
+                req.addOption("--sub-langs", it0.subs)
+                req.addOption("--convert-subs", "srt")
             }
-            else -> {
-                req.addOption("-f", "bv*+$ba/b")
-                req.addOption("-S", "res,vcodec:h264,acodec:m4a")
-                req.addOption("--merge-output-format", "mp4")
-            }
+            it0.headers["Referer"]?.let { req.addOption("--referer", it) }
+            YtCore.common(req, it0.headers["Cookie-Page"] ?: it0.url, np, nu)
+
+            return req
         }
-        if (it0.subs.isNotEmpty()) {
-            req.addOption("--write-subs")
-            req.addOption("--write-auto-subs")
-            req.addOption("--sub-langs", it0.subs)
-            req.addOption("--convert-subs", "srt")
-        }
-        it0.headers["Referer"]?.let { req.addOption("--referer", it) }
-        YtCore.common(req, it0.headers["Cookie-Page"] ?: it0.url)
 
         var lastUpdate = 0L
         val reg = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion {
@@ -361,8 +397,10 @@ object YtJob {
             } catch (e: Exception) {
             }
         }
+        val job = currentCoroutineContext()[kotlinx.coroutines.Job]
         try {
-            YoutubeDL.getInstance().execute(req, pid) { progress, eta, line ->
+            YtCore.retry403("yt", { job?.isActive != false }) { np, nu ->
+            YoutubeDL.getInstance().execute(build(np, nu), pid) { progress, eta, line ->
                 val now = System.currentTimeMillis()
                 if (now - lastUpdate < 500) return@execute
                 lastUpdate = now
@@ -382,10 +420,12 @@ object YtJob {
                     )
                 }
             }
+            }
         } catch (e: Throwable) {
             currentCoroutineContext().ensureActive()
             if (useInfo) infoF.delete() // the saved links may have expired: read the page again on the next try
             val msg = e.message ?: e.toString()
+            AppLog.add("yt", "raw error:\n$msg")
             val perm = YtCore.classify(msg)
             if (perm != null) throw Permanent(perm)
             throw IOException(msg.lines().lastOrNull { it.isNotBlank() } ?: msg)
