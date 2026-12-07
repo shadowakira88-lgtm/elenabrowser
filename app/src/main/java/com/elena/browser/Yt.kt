@@ -156,6 +156,7 @@ object YtCore {
         variants.add(false to true)
         if (proxy) variants.add(true to true)
         var last: Throwable? = null
+        var first403: Throwable? = null
         for ((np, nu) in variants) {
             if (!active()) break
             try {
@@ -168,9 +169,11 @@ object YtCore {
                 AppLog.add(tag, "attempt noProxy=$np noUa=$nu failed:\n${e.message}")
                 val is403 = "unable to download webpage" in m && ("http error 403" in m || "forbidden" in m)
                 if (!is403) throw e
+                if (first403 == null) first403 = e
             }
         }
-        throw last ?: IOException("Cancelled")
+        // Report the 403 (the site answered), not a later "timed out" from a way of asking that cannot reach the site.
+        throw first403 ?: last ?: IOException("Cancelled")
     }
 
     /** Starts reading the page in the background so the Download panel opens at once. */
@@ -294,8 +297,11 @@ object YtCore {
         val line = msg.lines().lastOrNull { it.contains("ERROR", ignoreCase = true) }?.substringAfter("ERROR:")?.trim()
             ?: msg.lines().lastOrNull { it.isNotBlank() }?.trim() ?: msg
         val m = msg.lowercase()
-        val short = if (line.length > 220) line.take(220) + "..." else line
+        val trimmed = line.substringBefore("; please report")
+        val short = if (trimmed.length > 220) trimmed.take(220) + "..." else trimmed
         return when {
+            "unable to download webpage" in m && ("http error 403" in m || "forbidden" in m) && "impersonat" in m ->
+                "This site only accepts a real browser, and the downloader engine cannot act like one. Press and hold the video, then choose \"Files found on this page\" and download a file from the list."
             "unable to download webpage" in m && ("http error 403" in m || "forbidden" in m) ->
                 "The site refused the downloader (403). Open the video page again and let it load fully, or use the files listed below."
             "unsupported url" in m -> "No downloadable video was found on this page."

@@ -59,6 +59,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.launch
@@ -80,6 +84,33 @@ fun isVideoSite(url: String): Boolean {
     return videoSites.any { h.contains(it) }
 }
 
+private val adHosts = listOf(
+    "adtng", "exoclick", "trafficjunky", "juicyads", "doubleclick", "googlesyndication", "tsyndicate", "popads",
+    "adsterra", "propellerads", "clickadu", "ero-advertising", "realsrv", "syndication", "adnxs",
+)
+
+private fun isAd(url: String): Boolean {
+    val h = hostOf(url).lowercase()
+    return adHosts.any { h.contains(it) }
+}
+
+/** The quality written in a file address, like 720 in "mp4_720.mp4" or "720P_1000K_123.mp4". 0 if none. */
+private fun qualityOf(url: String): Int {
+    val name = android.net.Uri.parse(url).lastPathSegment ?: url
+    return Regex("(?<![0-9])(2160|1440|1080|720|576|480|360|240|144)(?![0-9])").find(name)?.value?.toInt() ?: 0
+}
+
+private fun headSize(url: String, referer: String): Long {
+    return try {
+        val b = Request.Builder().url(url).head()
+        if (referer.isNotBlank()) b.header("Referer", referer)
+        webUa?.let { b.header("User-Agent", it) }
+        Engine.http.newCall(b.build()).execute().use { r -> r.header("Content-Length")?.toLongOrNull() ?: -1L }
+    } catch (e: Exception) {
+        -1L
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GrabSheet(tab: Tab, onClose: () -> Unit) {
@@ -89,7 +120,17 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
     val sel = remember { mutableStateListOf<String>() }
     val cs = MaterialTheme.colorScheme
     val media = tab.media.toList()
-    val videos = media.filter { it.kind != "image" }
+    val videos = media.filter { it.kind != "image" && !isAd(it.url) }
+        .sortedWith(compareByDescending<MediaItem> { qualityOf(it.url) }.thenBy { it.kind == "stream" })
+    val sizes = remember { mutableStateMapOf<String, Long>() }
+    LaunchedEffect(videos.map { it.url }) {
+        withContext(Dispatchers.IO) {
+            for (m in videos.take(30)) {
+                if (m.kind == "stream" || m.url in sizes) continue
+                sizes[m.url] = headSize(m.url, tab.url)
+            }
+        }
+    }
     val images = media.filter { it.kind == "image" }.sortedByDescending { it.w * it.h }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
@@ -134,7 +175,9 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
                                 overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
                             )
                             Text(
-                                (if (m.kind == "stream") "Stream  -  " else "") + hostOf(m.url), maxLines = 1,
+                                (if (m.kind == "stream") "Stream  -  " else "") +
+                                    (qualityOf(m.url).takeIf { it > 0 }?.let { "${it}p  -  " } ?: "") +
+                                    (sizes[m.url]?.takeIf { it > 0 }?.let { fmtSize(it) + "  -  " } ?: "") + hostOf(m.url), maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, fontSize = 11.sp, color = cs.onSurfaceVariant,
                             )
                         }
