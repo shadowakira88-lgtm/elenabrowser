@@ -1,0 +1,303 @@
+package com.elena.browser
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.launch
+
+private sealed interface GrabState {
+    data object Idle : GrabState
+    data object Loading : GrabState
+    data class Ready(val info: YtInfo) : GrabState
+    data class Err(val msg: String) : GrabState
+}
+
+private val videoSites = listOf(
+    "youtube.com", "youtu.be", "instagram.com", "tiktok.com", "facebook.com", "fb.watch", "twitter.com", "x.com",
+    "vimeo.com", "dailymotion.com", "reddit.com", "twitch.tv", "pinterest.", "soundcloud.com", "bilibili.com", "threads.net",
+)
+
+private fun isVideoSite(url: String): Boolean {
+    val h = hostOf(url).lowercase()
+    return videoSites.any { h.contains(it) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GrabSheet(tab: Tab, onClose: () -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var dest by remember { mutableStateOf(Prefs.s.dest) }
+    var pick by remember { mutableStateOf(false) }
+    val sel = remember { mutableStateListOf<String>() }
+    val cs = MaterialTheme.colorScheme
+    val media = tab.media.toList()
+    val videos = media.filter { it.kind != "image" }
+    val images = media.filter { it.kind == "image" }.sortedByDescending { it.w * it.h }
+
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+            item {
+                Text("Download from this page", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(hostOf(tab.url), fontSize = 12.sp, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(10.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { pick = true },
+                    colors = CardDefaults.cardColors(containerColor = cs.surfaceContainer),
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Cloud, contentDescription = null, tint = cs.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Save to", fontSize = 11.sp, color = cs.onSurfaceVariant)
+                            Text(dest.label(), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("Change", color = cs.primary, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            item { PageVideoCard(tab, dest, onClose) }
+            if (videos.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(16.dp))
+                    Text("Media found on this page", fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                }
+                items(videos, key = { it.url }) { m ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            if (m.kind == "audio") Icons.Filled.MusicNote else Icons.Filled.Videocam,
+                            contentDescription = null, tint = cs.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                android.webkit.URLUtil.guessFileName(m.url, null, null), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
+                            )
+                            Text(
+                                (if (m.kind == "stream") "Stream  -  " else "") + hostOf(m.url), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, fontSize = 11.sp, color = cs.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = {
+                            Browser.grabMedia(tab, m, dest)
+                            toast("Added to Downloads")
+                        }) { Icon(Icons.Filled.Download, contentDescription = "Download") }
+                    }
+                }
+            }
+            if (images.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Images (${images.size})", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            if (sel.size == images.size) sel.clear() else {
+                                sel.clear()
+                                sel.addAll(images.map { it.url })
+                            }
+                        }) { Text(if (sel.size == images.size) "Clear" else "Select all") }
+                    }
+                    Button(
+                        enabled = sel.isNotEmpty(),
+                        onClick = {
+                            val chosen = images.filter { it.url in sel }
+                            chosen.forEach { Browser.grabMedia(tab, it, dest) }
+                            toast("${chosen.size} image(s) added to Downloads")
+                            sel.clear()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (sel.isEmpty()) "Tap images to select" else "Download ${sel.size} selected") }
+                    Spacer(Modifier.height(8.dp))
+                }
+                items(images.chunked(3)) { row ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { m -> ImageCell(tab, m, m.url in sel, Modifier.weight(1f)) { if (m.url in sel) sel.remove(m.url) else sel.add(m.url) } }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+            if (videos.isEmpty() && images.isEmpty()) {
+                item {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "No separate files found yet. Play the video or scroll the page, then open this panel again.",
+                        fontSize = 13.sp, color = cs.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+    if (pick) DestPicker(dest, { pick = false }) {
+        dest = it
+        pick = false
+    }
+}
+
+@Composable
+private fun ImageCell(tab: Tab, m: MediaItem, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(cs.surfaceVariant).clickable(onClick = onClick)) {
+        AsyncImage(
+            model = ImageRequest.Builder(ctx).data(m.url).addHeader("Referer", tab.url).crossfade(true).build(),
+            contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+        )
+        if (selected) {
+            Box(Modifier.fillMaxSize().background(cs.primary.copy(alpha = 0.35f)))
+            Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = cs.onPrimary, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp))
+        }
+        if (m.w > 0) {
+            Text(
+                "${m.w}x${m.h}", fontSize = 10.sp, color = androidx.compose.ui.graphics.Color.White,
+                modifier = Modifier.align(Alignment.BottomStart).background(androidx.compose.ui.graphics.Color(0x99000000)).padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PageVideoCard(tab: Tab, dest: Dest, onClose: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val known = remember(tab.url) { isVideoSite(tab.url) }
+    var st by remember(tab.url) { mutableStateOf<GrabState>(if (known) GrabState.Loading else GrabState.Idle) }
+    var fmt by remember(tab.url) { mutableStateOf("best") }
+    val scope = rememberCoroutineScope()
+    val engine by YtCore.state.collectAsState()
+
+    fun load() {
+        st = GrabState.Loading
+        scope.launch {
+            st = try {
+                GrabState.Ready(YtCore.info(tab.url))
+            } catch (e: Throwable) {
+                GrabState.Err(YtCore.classify(e.message ?: "") ?: (e.message ?: "Could not read this page").lines().last().take(200))
+            }
+        }
+    }
+    LaunchedEffect(tab.url) { if (known) load() }
+
+    fun start(title: String, thumb: String?) {
+        Browser.grabPage(tab, title, thumb, fmt, dest)
+        toast("Added to Downloads")
+        onClose()
+    }
+
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = cs.surfaceContainer)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Video or audio of this page", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text("YouTube, Instagram, TikTok, Facebook, X and 1000+ other sites", fontSize = 11.sp, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            when (val s = st) {
+                GrabState.Idle -> {
+                    OutlinedButton(onClick = { load() }) { Text("Look for a video on this page") }
+                }
+                GrabState.Loading -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(if (YtCore.ready) "Reading the page..." else engine, fontSize = 13.sp)
+                    }
+                }
+                is GrabState.Err -> {
+                    Text(s.msg, fontSize = 13.sp, color = cs.error)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { load() }) { Text("Try again") }
+                        OutlinedButton(onClick = { start(tab.title, null) }) { Text("Download anyway") }
+                    }
+                }
+                is GrabState.Ready -> {
+                    val info = s.info
+                    Row(verticalAlignment = Alignment.Top) {
+                        if (info.thumb != null) {
+                            AsyncImage(
+                                model = info.thumb, contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(8.dp)),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(info.title, maxLines = 3, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            val sub = listOfNotNull(info.uploader, fmtDuration(info.duration).ifEmpty { null }).joinToString("  -  ")
+                            if (sub.isNotEmpty()) Text(sub, fontSize = 11.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = fmt == "best", onClick = { fmt = "best" }, label = { Text("Best") })
+                        info.heights.filter { it in listOf(2160, 1440, 1080, 720, 480, 360, 240) }.forEach { h ->
+                            FilterChip(selected = fmt == "h:$h", onClick = { fmt = "h:$h" }, label = { Text("${h}p") })
+                        }
+                        FilterChip(selected = fmt == "audio", onClick = { fmt = "audio" }, label = { Text("Audio MP3") })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = { start(info.title, info.thumb) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.Download, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (fmt == "audio") "Download audio" else "Download video")
+                    }
+                }
+            }
+        }
+    }
+}

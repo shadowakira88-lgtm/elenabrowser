@@ -1,0 +1,391 @@
+package com.elena.browser
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.http.SslError
+import android.os.Message
+import android.view.View
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.EditText
+import androidx.core.content.ContextCompat
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+
+private const val SCAN_JS = """
+(function(){
+  if (window.__elenaInit) { try { window.__elenaScan(); } catch(e){} return; }
+  window.__elenaInit = true;
+  function abs(u){ try { return new URL(u, document.baseURI).href; } catch(e){ return null; } }
+  function best(srcset){
+    if(!srcset) return null; var bu=null, bw=0;
+    srcset.split(',').forEach(function(p){ var t=p.trim().split(/\s+/); var w=parseInt(t[1])||1; if(w>=bw){bw=w;bu=t[0];} });
+    return bu;
+  }
+  function collect(){
+    var out=[], seen={};
+    function add(u,k,e){ u=abs(u); if(!u||u.indexOf('http')!==0||seen[u]) return; seen[u]=1; var o={u:u,k:k}; if(e){for(var key in e){o[key]=e[key];}} out.push(o); }
+    document.querySelectorAll('video').forEach(function(v){
+      var p = v.poster ? abs(v.poster) : null;
+      if(v.currentSrc) add(v.currentSrc,'video',{p:p});
+      if(v.src) add(v.src,'video',{p:p});
+      v.querySelectorAll('source').forEach(function(s){ add(s.src,'video',{p:p}); });
+    });
+    document.querySelectorAll('audio').forEach(function(a){ if(a.currentSrc) add(a.currentSrc,'audio'); else if(a.src) add(a.src,'audio'); });
+    document.querySelectorAll('img').forEach(function(i){
+      var w=i.naturalWidth||0, h=i.naturalHeight||0;
+      var u=best(i.getAttribute('srcset'))||i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||i.getAttribute('data-lazy-src');
+      if(u && ((w>=150&&h>=150) || (!w && i.getAttribute('data-src')))) add(u,'image',{w:w,h:h});
+    });
+    document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"]').forEach(function(m){ add(m.content,'video'); });
+    document.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"]').forEach(function(m){ add(m.content,'image',{w:0,h:0}); });
+    return out;
+  }
+  window.__elenaScan=function(){ try{ var o=collect(); if(o.length) ElenaBridge.media(JSON.stringify(o)); }catch(e){} };
+  var t=null;
+  try{ new MutationObserver(function(){ if(t) clearTimeout(t); t=setTimeout(window.__elenaScan,900); }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src','srcset']}); }catch(e){}
+  window.__elenaScan();
+})();
+"""
+
+var webUa: String? = null
+    private set
+private var desktopUa: String? = null
+
+private fun computeUas(a: Activity) {
+    if (webUa != null) return
+    val def = WebSettings.getDefaultUserAgent(a)
+    webUa = def.replace("; wv", "").replace(" Version/4.0", "")
+    val chrome = Regex("Chrome/([\\d.]+)").find(def)?.groupValues?.get(1) ?: "120.0.0.0"
+    desktopUa = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chrome Safari/537.36"
+}
+
+fun applyUa(tab: Tab) {
+    val w = tab.webView ?: return
+    w.settings.userAgentString = if (tab.desktop) desktopUa else webUa
+    w.settings.useWideViewPort = true
+    w.settings.loadWithOverviewMode = tab.desktop
+}
+
+fun sniffKind(url: String): String? {
+    val l = url.substringBefore('?').substringBefore('#').lowercase()
+    if (url.contains("googlevideo.com")) return null
+    return when {
+        l.endsWith(".m3u8") || l.endsWith(".mpd") -> "stream"
+        l.endsWith(".mp4") || l.endsWith(".webm") || l.endsWith(".mov") || l.endsWith(".mkv") || l.endsWith(".m4v") || l.endsWith(".flv") -> "video"
+        l.endsWith(".mp3") || l.endsWith(".m4a") || l.endsWith(".aac") || l.endsWith(".ogg") || l.endsWith(".opus") || l.endsWith(".wav") -> "audio"
+        else -> null
+    }
+}
+
+class ScanBridge(private val tab: Tab) {
+    @JavascriptInterface
+    fun media(json: String) {
+        if (!Prefs.s.downloaderOn) return
+        try {
+            val a = JSONArray(json)
+            val list = (0 until a.length()).mapNotNull {
+                val o = a.getJSONObject(it)
+                val u = o.getString("u")
+                if (!u.startsWith("http")) return@mapNotNull null
+                MediaItem(u, o.optString("k", "image"), if (o.isNull("p")) null else o.optString("p"), o.optInt("w"), o.optInt("h"))
+            }
+            mainHandler.post { tab.addMedia(list) }
+        } catch (e: Exception) {
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+fun createWebView(a: Activity, tab: Tab): WebView {
+    computeUas(a)
+    val wv = WebView(a)
+    if (tab.incognito) {
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                ProfileStore.getInstance().getOrCreateProfile("incognito")
+                WebViewCompat.setProfile(wv, "incognito")
+            }
+        } catch (e: Throwable) {
+        }
+    }
+    val s = wv.settings
+    s.javaScriptEnabled = Prefs.s.js
+    s.domStorageEnabled = true
+    @Suppress("DEPRECATION")
+    s.databaseEnabled = true
+    s.mediaPlaybackRequiresUserGesture = false
+    s.setSupportMultipleWindows(true)
+    s.javaScriptCanOpenWindowsAutomatically = !Prefs.s.blockPopups
+    s.builtInZoomControls = true
+    s.displayZoomControls = false
+    s.setSupportZoom(true)
+    s.allowFileAccess = false
+    s.allowContentAccess = false
+    s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+    s.setGeolocationEnabled(true)
+    CookieManager.getInstance().setAcceptCookie(true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(wv, Prefs.s.thirdPartyCookies)
+    wv.setBackgroundColor(android.graphics.Color.WHITE)
+    wv.addJavascriptInterface(ScanBridge(tab), "ElenaBridge")
+    wv.setDownloadListener { url, ua, cd, mime, _ -> Browser.onWebDownload(tab, url, ua, cd, mime) }
+    wv.webViewClient = ElenaClient(a, tab)
+    wv.webChromeClient = ElenaChrome(a, tab)
+    tab.webView = wv
+    applyUa(tab)
+    return wv
+}
+
+private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+private class ElenaClient(private val a: Activity, private val tab: Tab) : WebViewClient() {
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val u = request.url
+        val scheme = u.scheme ?: return false
+        when (scheme) {
+            "http", "https", "about", "data", "blob", "javascript" -> return false
+            "magnet" -> {
+                Browser.confirmTorrent(u.toString())
+                return true
+            }
+            "intent" -> {
+                if (!request.hasGesture()) return true
+                try {
+                    val i = Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME)
+                    i.addCategory(Intent.CATEGORY_BROWSABLE)
+                    i.component = null
+                    i.selector = null
+                    try {
+                        a.startActivity(i)
+                    } catch (e: Exception) {
+                        i.getStringExtra("browser_fallback_url")?.let { view.loadUrl(it) }
+                    }
+                } catch (e: Exception) {
+                }
+                return true
+            }
+            else -> {
+                if (!request.hasGesture()) return true
+                try {
+                    a.startActivity(Intent(Intent.ACTION_VIEW, u))
+                } catch (e: Exception) {
+                }
+                return true
+            }
+        }
+    }
+
+    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        tab.url = url
+        tab.loading = true
+        tab.progress = 0
+        tab.lastStarted = url
+        tab.media.clear()
+        tab.refreshNav()
+    }
+
+    override fun onPageFinished(view: WebView, url: String) {
+        tab.loading = false
+        tab.url = url
+        tab.refreshNav()
+        val t = view.title ?: ""
+        if (t.isNotBlank()) tab.title = t
+        if (!tab.incognito && url.startsWith("http")) Store.addHistory(t, url)
+        if (Prefs.s.downloaderOn) view.evaluateJavascript(SCAN_JS, null)
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        tab.url = url
+        tab.refreshNav()
+        if (!isReload && url != tab.lastStarted) {
+            // a single-page site (YouTube, Instagram, TikTok) changed page without a full load
+            tab.lastStarted = url
+            tab.media.clear()
+            if (Prefs.s.downloaderOn) view.postDelayed({ view.evaluateJavascript(SCAN_JS, null) }, 1500)
+        }
+    }
+
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        if (Prefs.s.downloaderOn) {
+            val u = request.url.toString()
+            val k = sniffKind(u)
+            if (k != null) mainHandler.post { tab.addMedia(listOf(MediaItem(u, k))) }
+        }
+        return null
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (!request.isForMainFrame) return
+        val failing = request.url.toString()
+        if (!failing.startsWith("http")) return
+        val html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
+            "<style>body{font-family:sans-serif;padding:28px;background:#0d1520;color:#e8eef7}a{color:#6aa8ff;font-size:18px}</style></head>" +
+            "<body><h2>This page can't be reached</h2><p>${esc(hostOf(failing))}: ${esc(error.description.toString())}</p>" +
+            "<p><a href=\"${esc(failing)}\">Try again</a></p></body></html>"
+        view.loadDataWithBaseURL(failing, html, "text/html", "UTF-8", failing)
+    }
+
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        AlertDialog.Builder(a)
+            .setTitle("Connection is not private")
+            .setMessage("The security certificate of ${hostOf(error.url)} is not trusted. Attackers might be trying to steal your information.")
+            .setPositiveButton("Go back") { _, _ -> handler.cancel() }
+            .setNegativeButton("Continue anyway") { _, _ -> handler.proceed() }
+            .setOnCancelListener { handler.cancel() }
+            .show()
+    }
+}
+
+private class ElenaChrome(private val a: Activity, private val tab: Tab) : WebChromeClient() {
+    override fun onProgressChanged(view: WebView, newProgress: Int) {
+        tab.progress = newProgress
+        if (newProgress >= 100) tab.loading = false
+    }
+
+    override fun onReceivedTitle(view: WebView, title: String?) {
+        if (!title.isNullOrBlank()) {
+            tab.title = title
+            if (!tab.incognito) Store.updateHistoryTitle(tab.url, title)
+        }
+    }
+
+    override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+        tab.favicon = icon
+    }
+
+    override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+        Browser.customCb?.onCustomViewHidden()
+        Browser.customCb = callback
+        Browser.customView = view
+    }
+
+    override fun onHideCustomView() {
+        val v = Browser.customView
+        (v?.parent as? android.view.ViewGroup)?.removeView(v)
+        Browser.customView = null
+        Browser.customCb?.onCustomViewHidden()
+        Browser.customCb = null
+    }
+
+    override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+        if (Prefs.s.blockPopups && !isUserGesture) return false
+        val t = Browser.newTab(null, tab.incognito, true, tab)
+        val wv = Browser.ensureWeb(t)
+        val transport = resultMsg.obj as WebView.WebViewTransport
+        transport.webView = wv
+        resultMsg.sendToTarget()
+        return true
+    }
+
+    override fun onCloseWindow(window: WebView) {
+        Browser.tabs.firstOrNull { it.webView === window }?.let { Browser.closeTab(it) }
+    }
+
+    override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+        AlertDialog.Builder(a).setTitle(hostOf(url)).setMessage(message)
+            .setPositiveButton("OK") { _, _ -> result.confirm() }
+            .setOnCancelListener { result.cancel() }.show()
+        return true
+    }
+
+    override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+        AlertDialog.Builder(a).setTitle(hostOf(url)).setMessage(message)
+            .setPositiveButton("OK") { _, _ -> result.confirm() }
+            .setNegativeButton("Cancel") { _, _ -> result.cancel() }
+            .setOnCancelListener { result.cancel() }.show()
+        return true
+    }
+
+    override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean {
+        val et = EditText(a)
+        et.setText(defaultValue ?: "")
+        AlertDialog.Builder(a).setTitle(hostOf(url)).setMessage(message).setView(et)
+            .setPositiveButton("OK") { _, _ -> result.confirm(et.text.toString()) }
+            .setNegativeButton("Cancel") { _, _ -> result.cancel() }
+            .setOnCancelListener { result.cancel() }.show()
+        return true
+    }
+
+    override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<android.net.Uri>>, params: FileChooserParams): Boolean {
+        val act = Browser.act ?: return false
+        return act.openFileChooser(cb, params)
+    }
+
+    override fun onPermissionRequest(request: PermissionRequest) {
+        val needs = ArrayList<String>()
+        val names = ArrayList<String>()
+        for (r in request.resources) {
+            when (r) {
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                    needs += Manifest.permission.CAMERA
+                    names += "camera"
+                }
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                    needs += Manifest.permission.RECORD_AUDIO
+                    names += "microphone"
+                }
+            }
+        }
+        if (names.isEmpty()) {
+            request.grant(request.resources)
+            return
+        }
+        AlertDialog.Builder(a)
+            .setTitle(hostOf(request.origin.toString()))
+            .setMessage("Allow this site to use your ${names.joinToString(" and ")}?")
+            .setPositiveButton("Allow") { _, _ ->
+                val missing = needs.filter { ContextCompat.checkSelfPermission(a, it) != PackageManager.PERMISSION_GRANTED }
+                if (missing.isEmpty()) {
+                    request.grant(request.resources)
+                } else {
+                    Browser.act?.askAndroidPermissions(missing.toTypedArray()) { ok ->
+                        if (ok) request.grant(request.resources) else request.deny()
+                    } ?: request.deny()
+                }
+            }
+            .setNegativeButton("Block") { _, _ -> request.deny() }
+            .setOnCancelListener { request.deny() }
+            .show()
+    }
+
+    override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+        AlertDialog.Builder(a)
+            .setTitle(hostOf(origin))
+            .setMessage("Allow this site to know your location?")
+            .setPositiveButton("Allow") { _, _ ->
+                val p = Manifest.permission.ACCESS_FINE_LOCATION
+                if (ContextCompat.checkSelfPermission(a, p) == PackageManager.PERMISSION_GRANTED) {
+                    callback.invoke(origin, true, false)
+                } else {
+                    Browser.act?.askAndroidPermissions(arrayOf(p)) { ok -> callback.invoke(origin, ok, false) }
+                        ?: callback.invoke(origin, false, false)
+                }
+            }
+            .setNegativeButton("Block") { _, _ -> callback.invoke(origin, false, false) }
+            .setOnCancelListener { callback.invoke(origin, false, false) }
+            .show()
+    }
+
+    override fun onConsoleMessage(m: ConsoleMessage): Boolean = true
+}

@@ -1,0 +1,408 @@
+package com.elena.browser
+
+import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.Network
+import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.URLDecoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/** An error that retrying will not fix. The message is shown to the user. */
+class Permanent(msg: String) : Exception(msg)
+
+/**
+ * Runs the downloads. Every download is split in two steps that can each be resumed:
+ * 1. get the data into a work folder on this phone (HTTP range resume, yt-dlp .part files, torrent re-check)
+ * 2. deliver it to the chosen folder, on this phone or on a paired phone.
+ * Network problems never fail a download: it waits, retries and continues where it stopped.
+ */
+object Engine {
+    private lateinit var app: App
+    private val jobs = ConcurrentHashMap<String, Job>()
+    private val lock = Any()
+
+    val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    fun init(a: App) {
+        app = a
+        Downloads.items.value.filter { it.active }.forEach {
+            Downloads.update(it.id) { copy(st = St.QUEUED, speed = 0, eta = -1, note = null) }
+        }
+        try {
+            val cm = a.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    kick()
+                }
+            })
+        } catch (e: Exception) {
+        }
+        kick()
+    }
+
+    private fun blockedByWifi() = Prefs.s.wifiOnly && !NetState.unmetered()
+
+    fun kick() {
+        synchronized(lock) {
+            var free = Prefs.s.maxActive.coerceIn(1, 8) - jobs.size
+            val queue = Downloads.items.value.filter { it.st == St.QUEUED && !jobs.containsKey(it.id) }.sortedBy { it.created }
+            for (item in queue) {
+                if (free <= 0) break
+                val j = appScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { runItem(item.id) }
+                jobs[item.id] = j
+                j.invokeOnCompletion {
+                    jobs.remove(item.id)
+                    kick()
+                }
+                j.start()
+                free--
+            }
+        }
+        Notif.ensureService()
+    }
+
+    // ---- controls ----
+
+    fun pause(id: String) {
+        val it = Downloads.get(id) ?: return
+        if (!it.active) return
+        Downloads.update(id) { copy(st = St.PAUSED, speed = 0, eta = -1, note = null) }
+        jobs[id]?.cancel()
+    }
+
+    fun pauseAll() {
+        Downloads.items.value.filter { it.active }.forEach { pause(it.id) }
+    }
+
+    fun resume(id: String) {
+        val it = Downloads.get(id) ?: return
+        if (it.st == St.PAUSED || it.st == St.FAILED) {
+            Downloads.update(id) { copy(st = St.QUEUED, err = null, note = null) }
+            kick()
+        }
+    }
+
+    fun resumeAll() {
+        Downloads.items.value.filter { it.st == St.PAUSED || it.st == St.FAILED }.forEach { resume(it.id) }
+    }
+
+    /** Stops and removes a download. Files already saved to the destination are kept unless [deleteSaved]. */
+    fun remove(id: String, deleteSaved: Boolean = false) {
+        val it = Downloads.get(id) ?: return
+        jobs[id]?.cancel()
+        Downloads.remove(id)
+        appScope.launch(Dispatchers.IO) {
+            if (it.kind == Kind.TORRENT) TorrentCore.forget(id)
+            Paths.work(id).deleteRecursively()
+            if (deleteSaved && !it.dest.isPeer) it.outs.forEach { p -> File(p).deleteRecursively() }
+        }
+    }
+
+    fun clearFinished() {
+        Downloads.items.value.filter { it.st == St.DONE }.forEach { remove(it.id) }
+    }
+
+    // ---- running one download ----
+
+    private suspend fun awaitNetwork(wifiOnly: Boolean) {
+        while (!NetState.online() || (wifiOnly && !NetState.unmetered())) delay(2000)
+    }
+
+    private suspend fun runItem(id: String) {
+        var lastDone = -1L
+        var noProgress = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val it = Downloads.get(id) ?: return
+            if (!it.active) return
+            if (blockedByWifi()) {
+                Downloads.update(id) { copy(st = St.WAITING, note = "Waiting for Wi-Fi", speed = 0) }
+                awaitNetwork(true)
+                continue
+            }
+            Downloads.update(id) { copy(st = if (fetched) St.SENDING else St.RUNNING, err = null, note = null) }
+            try {
+                if (!it.fetched) {
+                    when (it.kind) {
+                        Kind.HTTP -> HttpJob.run(id)
+                        Kind.YT -> YtJob.run(id)
+                        Kind.TORRENT -> TorrentJob.run(id)
+                    }
+                    Downloads.update(id) { copy(fetched = true, speed = 0, eta = -1, note = null) }
+                }
+                deliver(id)
+                Downloads.update(id) { copy(st = St.DONE, progress = 1f, speed = 0, eta = -1, note = null, err = null) }
+                Notif.finished(Downloads.get(id))
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                currentCoroutineContext().ensureActive()
+                if (e is Permanent) {
+                    Downloads.update(id) { copy(st = St.FAILED, err = e.message, speed = 0, eta = -1, note = null) }
+                    Notif.failed(Downloads.get(id))
+                    return
+                }
+                val cur = Downloads.get(id) ?: return
+                val prog = cur.done + cur.sentBytes
+                if (prog > lastDone) {
+                    noProgress = 0
+                    lastDone = prog
+                }
+                noProgress++
+                if (noProgress > 15) {
+                    Downloads.update(id) { copy(st = St.FAILED, err = "Stopped after many failed tries: ${e.message}", speed = 0, eta = -1, note = null) }
+                    Notif.failed(Downloads.get(id))
+                    return
+                }
+                if (!NetState.online()) {
+                    Downloads.update(id) { copy(st = St.WAITING, note = "Waiting for network...", err = e.message, speed = 0) }
+                    awaitNetwork(false)
+                } else {
+                    val wait = minOf(60, 2 shl minOf(noProgress, 5))
+                    Downloads.update(id) { copy(st = St.WAITING, note = "Connection problem, trying again in ${wait}s", err = e.message, speed = 0) }
+                    delay(wait * 1000L)
+                }
+            }
+        }
+    }
+
+    // ---- delivering ----
+
+    private fun scan(f: File) {
+        try {
+            val l = if (f.isDirectory) f.walkTopDown().filter { it.isFile }.map { it.path }.toList() else listOf(f.path)
+            MediaScannerConnection.scanFile(app, l.toTypedArray(), null, null)
+        } catch (e: Exception) {
+        }
+    }
+
+    private suspend fun deliver(id: String) {
+        val it = Downloads.get(id) ?: return
+        if (it.staged.isEmpty()) throw Permanent("Nothing to save: the downloaded file is missing.")
+        if (it.dest.isPeer) deliverPeer(id) else deliverLocal(id, File(it.dest.localDir.ifEmpty { defaultDownloadDir() }))
+    }
+
+    private suspend fun deliverLocal(id: String, dir: File) {
+        val it = Downloads.get(id) ?: return
+        if (!Perm.hasStorage(app)) {
+            throw Permanent("Allow 'All files access' for Elena Browser (Settings > Downloader) so it can save into ${dir.path}")
+        }
+        dir.mkdirs()
+        if (!dir.isDirectory || !dir.canWrite()) throw Permanent("Cannot write to ${dir.path}")
+        val staged = it.staged.map { File(it) }
+        val outs = it.outs.toMutableList()
+        for (i in it.sent until staged.size) {
+            currentCoroutineContext().ensureActive()
+            val src = staged[i]
+            if (!src.exists()) continue
+            Downloads.update(id) { copy(note = "Saving ${src.name}...") }
+            val dst = uniqueFile(dir, src.name)
+            withContext(Dispatchers.IO) { movePath(src, dst) }
+            outs += dst.path
+            Downloads.update(id) { copy(sent = i + 1, outs = outs.toList()) }
+            scan(dst)
+        }
+        Paths.work(id).deleteRecursively()
+        if (it.kind == Kind.TORRENT) TorrentCore.forget(id)
+    }
+
+    private fun flatten(roots: List<File>): List<Pair<File, String>> {
+        val out = ArrayList<Pair<File, String>>()
+        for (r in roots) {
+            if (r.isFile) {
+                out += r to r.name
+            } else if (r.isDirectory) {
+                r.walkTopDown().filter { it.isFile }.sortedBy { it.path }.forEach {
+                    out += it to (r.name + "/" + it.relativeTo(r).path.replace('\\', '/'))
+                }
+            }
+        }
+        return out
+    }
+
+    private suspend fun deliverPeer(id: String) {
+        val it = Downloads.get(id) ?: return
+        val peer = try {
+            Peers.find(app, it.dest.peerId)
+        } catch (e: PeerException) {
+            throw Permanent(e.message ?: "Cannot read paired devices")
+        } ?: throw Permanent("The paired device '${it.dest.peerName}' was not found. Pair it again in ElenaExplorer.")
+        val files = flatten(it.staged.map { File(it) })
+        val totalBytes = files.sumOf { f -> f.first.length() }
+        var sentBytes = it.sentBytes
+        Downloads.update(id) { copy(total = totalBytes, done = sentBytes) }
+        var lastT = System.currentTimeMillis()
+        var lastB = sentBytes
+        for (i in it.sent until files.size) {
+            currentCoroutineContext().ensureActive()
+            val (f, rel) = files[i]
+            val remote = it.dest.peerDir.trimEnd('/') + "/" + rel
+            Downloads.update(id) { copy(note = "Sending to ${peer.name} (${i + 1}/${files.size})") }
+            try {
+                withContext(Dispatchers.IO) {
+                    PeerClient.put(peer, remote, f) { b ->
+                        val now = System.currentTimeMillis()
+                        if (now - lastT >= 500) {
+                            val d = sentBytes + b
+                            val sp = (d - lastB) * 1000 / maxOf(1, now - lastT)
+                            Downloads.update(id) {
+                                copy(done = d, speed = sp, progress = if (totalBytes > 0) d.toFloat() / totalBytes else 0f,
+                                    eta = if (sp > 0) (totalBytes - d) / sp else -1)
+                            }
+                            lastT = now
+                            lastB = d
+                        }
+                    }
+                }
+            } catch (e: PeerException) {
+                if (e.status in 401..499 && e.status != 408 && e.status != 429) throw Permanent("${peer.name}: ${e.message}")
+                throw e
+            }
+            sentBytes += f.length()
+            Downloads.update(id) { copy(sent = i + 1, sentBytes = sentBytes, done = sentBytes) }
+        }
+        val staged = it.staged.map { File(it) }
+        if (Prefs.s.keepLocalCopy && Perm.hasStorage(app)) {
+            val dir = File(defaultDownloadDir())
+            dir.mkdirs()
+            staged.forEach { if (it.exists()) movePath(it, uniqueFile(dir, it.name)) }
+        }
+        Paths.work(id).deleteRecursively()
+        if (it.kind == Kind.TORRENT) TorrentCore.forget(id)
+        Downloads.update(id) { copy(outs = listOf("${peer.name}: ${it.dest.peerDir}")) }
+    }
+}
+
+/** Plain file downloads with resume (HTTP Range). */
+object HttpJob {
+    private fun nameFromHeaders(cd: String?, url: okhttp3.HttpUrl, title: String, mime: String?): String {
+        var name: String? = null
+        if (cd != null) {
+            Regex("filename\\*\\s*=\\s*[^']*'[^']*'([^;]+)", RegexOption.IGNORE_CASE).find(cd)?.let {
+                name = try { URLDecoder.decode(it.groupValues[1].trim().trim('"'), "UTF-8") } catch (e: Exception) { null }
+            }
+            if (name == null) {
+                Regex("filename\\s*=\\s*\"?([^\";]+)\"?", RegexOption.IGNORE_CASE).find(cd)?.let { name = it.groupValues[1].trim() }
+            }
+        }
+        if (name.isNullOrBlank()) {
+            val seg = url.pathSegments.lastOrNull { it.isNotBlank() }
+            name = seg?.let { try { URLDecoder.decode(it, "UTF-8") } catch (e: Exception) { it } }
+        }
+        var n = safeName(name ?: title)
+        if (!n.substringAfterLast('.', "").let { it.length in 1..5 }) {
+            val ext = mime?.substringBefore(';')?.trim()?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+            val base = if (title.isNotBlank() && (n == "file" || !n.contains('.'))) safeName(title) else n
+            n = if (ext != null && ext != "bin") "$base.$ext" else base
+        }
+        return n
+    }
+
+    suspend fun run(id: String) {
+        val it0 = Downloads.get(id) ?: return
+        val work = Paths.work(id)
+        work.mkdirs()
+        val part = File(work, "data.part")
+        var have = if (part.exists()) part.length() else 0L
+        val rb = Request.Builder().url(it0.url)
+        for ((k, v) in it0.headers) if (k != "Cookie-Page") rb.header(k, v)
+        try {
+            CookieManager.getInstance().getCookie(it0.url)?.let { rb.header("Cookie", it) }
+        } catch (e: Exception) {
+        }
+        if (have > 0) {
+            rb.header("Range", "bytes=$have-")
+            it0.etag?.let { rb.header("If-Range", it) }
+        }
+        val call = Engine.http.newCall(rb.build())
+        val reg = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+        try {
+            call.execute().use { r ->
+                if (r.code == 416) {
+                    if (it0.total > 0 && have >= it0.total) {
+                        // already complete
+                    } else {
+                        part.delete()
+                        throw IOException("Restarting the download from the beginning")
+                    }
+                } else {
+                    if (!r.isSuccessful) {
+                        if (r.code in 400..499 && r.code != 408 && r.code != 429) throw Permanent("The server refused the download (HTTP ${r.code}).")
+                        throw IOException("HTTP ${r.code}")
+                    }
+                    val body = r.body ?: throw IOException("Empty response")
+                    val append = r.code == 206 && have > 0
+                    if (!append) {
+                        part.delete()
+                        have = 0
+                    }
+                    val total = if (r.code == 206) {
+                        r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: -1L
+                    } else {
+                        body.contentLength()
+                    }
+                    val name = it0.fileName ?: nameFromHeaders(r.header("Content-Disposition"), r.request.url, it0.title, r.header("Content-Type"))
+                    val etag = r.header("ETag")?.takeIf { !it.startsWith("W/") } ?: r.header("Last-Modified")
+                    Downloads.update(id) { copy(fileName = name, etag = etag, total = maxOf(total, 0L), title = if (title == hostOf(url) || title.isBlank()) name else title) }
+                    var done = have
+                    var lastT = System.currentTimeMillis()
+                    var lastB = done
+                    FileOutputStream(part, append).use { out ->
+                        body.byteStream().use { inp ->
+                            val buf = ByteArray(128 * 1024)
+                            while (true) {
+                                val n = inp.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                done += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastT >= 400) {
+                                    currentCoroutineContext().ensureActive()
+                                    val sp = (done - lastB) * 1000 / maxOf(1, now - lastT)
+                                    Downloads.update(id) {
+                                        copy(done = done, speed = sp, progress = if (total > 0) done.toFloat() / total else 0f,
+                                            eta = if (sp > 0 && total > 0) (total - done) / sp else -1)
+                                    }
+                                    lastT = now
+                                    lastB = done
+                                }
+                            }
+                        }
+                    }
+                    if (total > 0 && done < total) throw IOException("The connection closed before the file was complete")
+                }
+            }
+        } finally {
+            reg?.dispose()
+        }
+        val cur = Downloads.get(id) ?: return
+        val name = cur.fileName ?: "download"
+        val fin = File(work, name)
+        fin.delete()
+        if (!part.renameTo(fin)) throw IOException("Could not finish the file")
+        Downloads.update(id) { copy(staged = listOf(fin.path), done = fin.length(), total = fin.length(), progress = 1f) }
+    }
+}

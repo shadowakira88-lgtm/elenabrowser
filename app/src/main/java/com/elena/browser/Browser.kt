@@ -1,0 +1,255 @@
+package com.elena.browser
+
+import android.graphics.Bitmap
+import android.view.View
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
+
+/** A video, audio, stream or image found on the page. kind = video | audio | stream | image */
+data class MediaItem(val url: String, val kind: String, val poster: String? = null, val w: Int = 0, val h: Int = 0)
+
+class Tab(val id: Int, val incognito: Boolean) {
+    var webView: WebView? = null
+    var url by mutableStateOf("")
+    var title by mutableStateOf("")
+    var progress by mutableIntStateOf(0)
+    var loading by mutableStateOf(false)
+    var canBack by mutableStateOf(false)
+    var canForward by mutableStateOf(false)
+    var favicon by mutableStateOf<Bitmap?>(null)
+    var desktop by mutableStateOf(Prefs.s.desktopDefault)
+    val media = mutableStateListOf<MediaItem>()
+    var opener: Tab? = null
+    var pendingUrl: String? = null
+    var lastStarted: String = ""
+
+    fun addMedia(items: List<MediaItem>) {
+        for (m in items) {
+            if (media.size >= 400) break
+            if (media.none { it.url == m.url }) media.add(m)
+        }
+    }
+
+    fun refreshNav() {
+        val w = webView ?: return
+        canBack = w.canGoBack()
+        canForward = w.canGoForward()
+    }
+
+    fun displayTitle(): String = title.ifBlank { if (url.isBlank()) "New tab" else hostOf(url) }
+}
+
+enum class Screen { BROWSER, TABS, DOWNLOADS, BOOKMARKS, HISTORY, SETTINGS }
+
+/** All browser state shared between the web views and the Compose UI. */
+object Browser {
+    val tabs = mutableStateListOf<Tab>()
+    var cur by mutableIntStateOf(0)
+    var screen by mutableStateOf(Screen.BROWSER)
+    var customView by mutableStateOf<View?>(null)
+    var customCb: WebChromeClient.CustomViewCallback? = null
+    var findOpen by mutableStateOf(false)
+    var focusOmni by mutableStateOf(false)
+    var grabOpen by mutableStateOf(false)
+    var addTorrent by mutableStateOf(false)
+    var storageAsk by mutableStateOf(false)
+    var act: MainActivity? = null
+    private var nextId = 1
+
+    fun current(): Tab? = tabs.getOrNull(cur)
+
+    fun newTab(url: String? = null, incognito: Boolean = false, select: Boolean = true, opener: Tab? = null): Tab {
+        val t = Tab(nextId++, incognito)
+        t.opener = opener
+        tabs.add(t)
+        if (select) cur = tabs.size - 1
+        if (!url.isNullOrBlank()) go(t, url)
+        return t
+    }
+
+    fun ensureWeb(tab: Tab): WebView {
+        tab.webView?.let { return it }
+        val a = act ?: throw IllegalStateException("No activity")
+        val wv = createWebView(a, tab)
+        tab.webView = wv
+        val u = tab.pendingUrl
+        tab.pendingUrl = null
+        if (!u.isNullOrBlank()) {
+            tab.url = u
+            wv.loadUrl(u)
+        }
+        return wv
+    }
+
+    fun resolve(input: String): String {
+        val t = input.trim()
+        if (t.isEmpty()) return ""
+        if (t.startsWith("http://") || t.startsWith("https://") || t.startsWith("file://") || t.startsWith("about:") ||
+            t.startsWith("magnet:") || t.startsWith("data:")
+        ) return t
+        val looksUrl = !t.contains(' ') && (t.contains('.') || t.startsWith("localhost")) && !t.endsWith(".")
+        if (looksUrl) return "https://$t"
+        return Prefs.searchUrl(t)
+    }
+
+    fun go(tab: Tab, input: String) {
+        val u = resolve(input)
+        if (u.isBlank()) return
+        if (u.startsWith("magnet:")) {
+            confirmTorrent(u)
+            return
+        }
+        tab.url = u
+        tab.media.clear()
+        ensureWeb(tab).loadUrl(u)
+        screen = Screen.BROWSER
+    }
+
+    fun goHome(tab: Tab) {
+        val hp = Prefs.s.homepage
+        if (hp.isNotBlank()) {
+            go(tab, hp)
+        } else {
+            destroyWeb(tab)
+            tab.url = ""
+            tab.title = ""
+            tab.media.clear()
+            tab.canBack = false
+            tab.canForward = false
+        }
+    }
+
+    private fun destroyWeb(tab: Tab) {
+        val w = tab.webView ?: return
+        tab.webView = null
+        try {
+            (w.parent as? android.view.ViewGroup)?.removeView(w)
+            w.stopLoading()
+            w.destroy()
+        } catch (e: Exception) {
+        }
+    }
+
+    fun closeTab(tab: Tab) {
+        val idx = tabs.indexOf(tab)
+        if (idx < 0) return
+        val wasCur = idx == cur
+        destroyWeb(tab)
+        tabs.removeAt(idx)
+        if (tabs.isEmpty()) {
+            newTab()
+        } else if (wasCur) {
+            val op = tab.opener
+            val oi = if (op != null) tabs.indexOf(op) else -1
+            cur = if (oi >= 0) oi else minOf(idx, tabs.size - 1)
+        } else if (idx < cur) {
+            cur--
+        }
+        if (tab.incognito && tabs.none { it.incognito }) dropIncognito()
+    }
+
+    fun dropIncognito() {
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                ProfileStore.getInstance().deleteProfile("incognito")
+            }
+        } catch (e: Throwable) {
+        }
+    }
+
+    fun destroyAll() {
+        tabs.forEach { destroyWeb(it) }
+    }
+
+    fun saveTabs() {
+        val normal = tabs.filter { !it.incognito }
+        val urls = normal.map { it.url }
+        val curTab = current()
+        val idx = if (curTab != null) normal.indexOf(curTab).coerceAtLeast(0) else 0
+        Prefs.saveTabs(urls, idx)
+    }
+
+    fun restoreTabs() {
+        val (urls, idx) = Prefs.loadTabs()
+        if (urls.isEmpty()) {
+            newTab()
+        } else {
+            urls.forEach {
+                val t = Tab(nextId++, false)
+                t.pendingUrl = it.ifBlank { null }
+                t.url = it
+                tabs.add(t)
+            }
+            cur = idx.coerceIn(0, tabs.size - 1)
+        }
+    }
+
+    // ---- things the web views ask the UI to do ----
+
+    fun confirmTorrent(magnetOrUrl: String) {
+        val a = act ?: return
+        mainHandler.post {
+            android.app.AlertDialog.Builder(a)
+                .setTitle("Download torrent?")
+                .setMessage(magnetOrUrl.take(160))
+                .setPositiveButton("Download") { _, _ ->
+                    checkStorage()
+                    Downloads.enqueueTorrent(magnetOrUrl, null)
+                    toast("Torrent added to Downloads")
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    fun checkStorage() {
+        val a = act ?: return
+        if (!Perm.hasStorage(a)) storageAsk = true
+    }
+
+    fun onWebDownload(tab: Tab, url: String, ua: String?, cd: String?, mime: String?) {
+        if (url.startsWith("blob:") || url.startsWith("data:")) {
+            toast("This kind of download cannot be saved directly. Use the Downloader button on the page.")
+            return
+        }
+        val name = android.webkit.URLUtil.guessFileName(url, cd, mime)
+        val headers = HashMap<String, String>()
+        if (tab.url.isNotBlank()) headers["Referer"] = tab.url
+        if (!ua.isNullOrBlank()) headers["User-Agent"] = ua
+        checkStorage()
+        if (mime == "application/x-bittorrent" || url.substringBefore('?').endsWith(".torrent")) {
+            val id = Downloads.enqueueTorrent(url, null)
+            Downloads.update(id) { copy(headers = headers) }
+        } else {
+            Downloads.enqueueHttp(url, name, name, headers)
+        }
+        toast("Download started: $name")
+    }
+
+    fun grabMedia(tab: Tab, m: MediaItem, dest: Dest) {
+        checkStorage()
+        val headers = HashMap<String, String>()
+        if (tab.url.isNotBlank()) headers["Referer"] = tab.url
+        webUa?.let { headers["User-Agent"] = it }
+        val title = tab.title.ifBlank { hostOf(tab.url) }
+        if (m.kind == "stream") {
+            headers["Cookie-Page"] = tab.url
+            Downloads.enqueueYt(m.url, title, m.poster, "best", dest, headers)
+        } else {
+            val name = android.webkit.URLUtil.guessFileName(m.url, null, null)
+            Downloads.enqueueHttp(m.url, name, name, headers, dest, m.poster ?: if (m.kind == "image") m.url else null)
+        }
+    }
+
+    fun grabPage(tab: Tab, title: String, thumb: String?, fmt: String, dest: Dest) {
+        checkStorage()
+        Downloads.enqueueYt(tab.url, title, thumb, fmt, dest, mapOf("Cookie-Page" to tab.url, "Referer" to tab.url))
+    }
+}

@@ -1,0 +1,28 @@
+package com.elena.browser
+
+import android.app.Application
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class App : Application() {
+    companion object {
+        lateinit var instance: App
+    }
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        Prefs.init(this)
+        Store.init(this)
+        Downloads.init(this)
+        Notif.init(this)
+        Engine.init(this)
+        scope.launch(Dispatchers.IO) { YtCore.init(this@App) }
+    }
+}
+
+val appScope get() = App.instance.scope

@@ -1,0 +1,599 @@
+package com.elena.browser
+
+import android.content.Intent
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+
+@Composable
+fun Root() {
+    val act = LocalContext.current as MainActivity
+    val view = LocalView.current
+    val custom = Browser.customView
+
+    LaunchedEffect(custom != null) {
+        val c = WindowCompat.getInsetsController(act.window, view)
+        if (custom != null) {
+            c.hide(WindowInsetsCompat.Type.systemBars())
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            act.setFullscreenOrientation(true)
+        } else {
+            c.show(WindowInsetsCompat.Type.systemBars())
+            act.setFullscreenOrientation(false)
+        }
+    }
+
+    BackHandler {
+        val t = Browser.current()
+        when {
+            Browser.customView != null -> {
+                val v = Browser.customView
+                (v?.parent as? ViewGroup)?.removeView(v)
+                Browser.customView = null
+                Browser.customCb?.onCustomViewHidden()
+                Browser.customCb = null
+            }
+            Browser.findOpen -> {
+                Browser.findOpen = false
+                t?.webView?.clearMatches()
+            }
+            Browser.screen != Screen.BROWSER -> Browser.screen = Screen.BROWSER
+            t != null && t.url.isNotBlank() && t.webView?.canGoBack() == true -> t.webView?.goBack()
+            t != null && t.opener != null -> Browser.closeTab(t)
+            else -> act.moveTaskToBack(true)
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxSize().then(if (custom == null) Modifier.systemBarsPadding().imePadding() else Modifier)) {
+            when (Browser.screen) {
+                Screen.BROWSER -> BrowserScreen()
+                Screen.TABS -> TabsScreen()
+                Screen.DOWNLOADS -> DownloadsScreen()
+                Screen.BOOKMARKS -> BookmarksScreen()
+                Screen.HISTORY -> HistoryScreen()
+                Screen.SETTINGS -> SettingsScreen()
+            }
+        }
+        if (custom != null) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize().background(Color.Black),
+                factory = { c ->
+                    FrameLayout(c).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        (custom.parent as? ViewGroup)?.removeView(custom)
+                        addView(custom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                    }
+                },
+            )
+        }
+    }
+
+    if (Browser.storageAsk) {
+        AlertDialog(
+            onDismissRequest = { Browser.storageAsk = false },
+            title = { Text("Allow file access") },
+            text = { Text("Elena Browser needs permission to save downloads into your folders. Tap Allow, then switch on \"Allow access to manage all files\".") },
+            confirmButton = {
+                TextButton(onClick = {
+                    Browser.storageAsk = false
+                    try {
+                        act.startActivity(Perm.settingsIntent(act))
+                    } catch (e: Exception) {
+                        act.askAndroidPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)) { }
+                    }
+                }) { Text("Allow") }
+            },
+            dismissButton = { TextButton(onClick = { Browser.storageAsk = false }) { Text("Later") } },
+        )
+    }
+    if (Browser.addTorrent) AddTorrentDialog()
+}
+
+@Composable
+fun AddTorrentDialog() {
+    val act = LocalContext.current as MainActivity
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { Browser.addTorrent = false },
+        title = { Text("Add torrent") },
+        text = {
+            Column {
+                Text("Paste a magnet link or the address of a .torrent file.", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, label = { Text("magnet:?xt=... or https://...torrent") })
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = {
+                    Browser.addTorrent = false
+                    act.pickTorrent()
+                }) { Text("Choose a .torrent file") }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = text.isNotBlank(), onClick = {
+                Browser.checkStorage()
+                Downloads.enqueueTorrent(text.trim(), null)
+                Browser.addTorrent = false
+                Browser.screen = Screen.DOWNLOADS
+            }) { Text("Download") }
+        },
+        dismissButton = { TextButton(onClick = { Browser.addTorrent = false }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun BrowserScreen() {
+    val tab = Browser.current() ?: return
+    var focused by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf(TextFieldValue("")) }
+    val cs = MaterialTheme.colorScheme
+
+    Column(Modifier.fillMaxSize()) {
+        TopBar(tab, focused, { focused = it }, text) { text = it }
+        if (tab.loading && tab.progress in 1..99) {
+            LinearProgressIndicator(progress = { tab.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
+        } else {
+            Spacer(Modifier.height(2.dp))
+        }
+        if (Browser.findOpen) FindBar(tab)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (focused) {
+                Suggestions(tab, text.text) {
+                    focused = false
+                    Browser.go(tab, it)
+                }
+            } else if (tab.url.isBlank()) {
+                HomePage(tab)
+            } else {
+                WebHost(tab)
+            }
+            if (!focused && Prefs.s.downloaderOn && tab.url.isNotBlank()) {
+                DownloadFab(tab, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+            }
+        }
+        if (Browser.grabOpen) GrabSheet(tab) { Browser.grabOpen = false }
+    }
+}
+
+@Composable
+fun WebHost(tab: Tab) {
+    key(tab.id) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx -> FrameLayout(ctx) },
+            update = { frame ->
+                val wv = Browser.ensureWeb(tab)
+                if (wv.parent !== frame) {
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    frame.removeAllViews()
+                    frame.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                }
+            },
+            onRelease = { frame -> frame.removeAllViews() },
+        )
+    }
+}
+
+@Composable
+fun TopBar(tab: Tab, focused: Boolean, setFocused: (Boolean) -> Unit, text: TextFieldValue, setText: (TextFieldValue) -> Unit) {
+    val fm = LocalFocusManager.current
+    val fr = remember { FocusRequester() }
+    var menu by remember { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
+
+    LaunchedEffect(Browser.focusOmni) {
+        if (Browser.focusOmni) {
+            Browser.focusOmni = false
+            try {
+                fr.requestFocus()
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    fun submit() {
+        val t = text.text
+        fm.clearFocus()
+        setFocused(false)
+        if (t.isNotBlank()) Browser.go(tab, t)
+    }
+
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = if (tab.incognito) cs.primaryContainer else cs.surfaceVariant,
+            modifier = Modifier.weight(1f).height(46.dp),
+        ) {
+            Row(Modifier.padding(start = 14.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    when {
+                        tab.incognito -> Icons.Filled.VisibilityOff
+                        tab.url.startsWith("https") -> Icons.Filled.Lock
+                        tab.url.isBlank() -> Icons.Filled.Search
+                        else -> Icons.Filled.Info
+                    },
+                    contentDescription = null, modifier = Modifier.size(16.dp), tint = cs.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    val shown = if (focused) text else TextFieldValue(if (tab.url.isBlank()) "" else displayUrl(tab.url))
+                    if (shown.text.isEmpty()) {
+                        Text(if (tab.incognito) "Incognito - search or type URL" else "Search or type web address", color = cs.onSurfaceVariant, fontSize = 15.sp, maxLines = 1)
+                    }
+                    BasicTextField(
+                        value = shown,
+                        onValueChange = { if (focused) setText(it) },
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = cs.onSurface, fontSize = 15.sp),
+                        cursorBrush = SolidColor(cs.primary),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { submit() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(fr).onFocusChanged {
+                            if (it.isFocused && !focused) {
+                                setFocused(true)
+                                setText(TextFieldValue(tab.url, TextRange(0, tab.url.length)))
+                            } else if (!it.isFocused && focused) {
+                                setFocused(false)
+                            }
+                        },
+                    )
+                }
+                if (focused && text.text.isNotEmpty()) {
+                    IconButton(onClick = { setText(TextFieldValue("")) }, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Clear", modifier = Modifier.size(20.dp))
+                    }
+                } else if (tab.url.isNotBlank()) {
+                    IconButton(
+                        onClick = { if (tab.loading) tab.webView?.stopLoading() else tab.webView?.reload() },
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(if (tab.loading) Icons.Filled.Close else Icons.Filled.Refresh, contentDescription = "Reload", modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Box(
+            Modifier.size(34.dp).border(BorderStroke(2.dp, cs.onSurface), RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))
+                .clickable { Browser.screen = Screen.TABS },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("${Browser.tabs.size}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        }
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menu") }
+            BrowserMenu(tab, menu) { menu = false }
+        }
+    }
+}
+
+fun displayUrl(u: String): String {
+    val h = hostOf(u)
+    return if (u.startsWith("http")) h else u
+}
+
+@Composable
+fun BrowserMenu(tab: Tab, open: Boolean, close: () -> Unit) {
+    val ctx = LocalContext.current
+    val bms by Store.bookmarks.collectAsState()
+    val isBm = tab.url.isNotBlank() && bms.any { it.url == tab.url }
+
+    DropdownMenu(expanded = open, onDismissRequest = close) {
+        Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            IconButton(enabled = tab.canForward, onClick = { tab.webView?.goForward(); close() }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+            }
+            IconButton(enabled = tab.url.isNotBlank(), onClick = { Store.toggleBookmark(tab.title, tab.url); close() }) {
+                Icon(if (isBm) Icons.Filled.Star else Icons.Filled.StarBorder, contentDescription = "Bookmark")
+            }
+            IconButton(onClick = { Browser.screen = Screen.DOWNLOADS; close() }) {
+                Icon(Icons.Filled.Download, contentDescription = "Downloads")
+            }
+            IconButton(enabled = tab.url.isNotBlank(), onClick = { tab.webView?.reload(); close() }) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Reload")
+            }
+        }
+        HorizontalDivider()
+        DropdownMenuItem(text = { Text("New tab") }, onClick = { Browser.newTab(); close() })
+        DropdownMenuItem(text = { Text("New incognito tab") }, onClick = { Browser.newTab(null, true); close() })
+        DropdownMenuItem(text = { Text("Downloads") }, onClick = { Browser.screen = Screen.DOWNLOADS; close() })
+        DropdownMenuItem(text = { Text("Bookmarks") }, onClick = { Browser.screen = Screen.BOOKMARKS; close() })
+        DropdownMenuItem(text = { Text("History") }, onClick = { Browser.screen = Screen.HISTORY; close() })
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Downloader") },
+            trailingIcon = { Checkbox(checked = Prefs.s.downloaderOn, onCheckedChange = null) },
+            onClick = {
+                Prefs.update { it.copy(downloaderOn = !it.downloaderOn) }
+                if (Prefs.s.downloaderOn) tab.webView?.reload()
+                close()
+            },
+        )
+        DropdownMenuItem(text = { Text("Add torrent or magnet") }, onClick = { Browser.addTorrent = true; close() })
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Find in page") },
+            enabled = tab.url.isNotBlank(),
+            onClick = { Browser.findOpen = true; close() },
+        )
+        DropdownMenuItem(
+            text = { Text("Desktop site") },
+            enabled = tab.url.isNotBlank(),
+            trailingIcon = { Checkbox(checked = tab.desktop, onCheckedChange = null) },
+            onClick = {
+                tab.desktop = !tab.desktop
+                applyUa(tab)
+                tab.webView?.reload()
+                close()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("Share") },
+            enabled = tab.url.isNotBlank(),
+            onClick = {
+                val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url)
+                ctx.startActivity(Intent.createChooser(i, "Share page").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                close()
+            },
+        )
+        HorizontalDivider()
+        DropdownMenuItem(text = { Text("Settings") }, onClick = { Browser.screen = Screen.SETTINGS; close() })
+    }
+}
+
+@Composable
+fun FindBar(tab: Tab) {
+    var q by remember { mutableStateOf("") }
+    val w = tab.webView
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = q,
+            onValueChange = {
+                q = it
+                if (it.isEmpty()) w?.clearMatches() else w?.findAllAsync(it)
+            },
+            singleLine = true,
+            placeholder = { Text("Find in page") },
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = { w?.findNext(false) }) { Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Previous") }
+        IconButton(onClick = { w?.findNext(true) }) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Next") }
+        IconButton(onClick = {
+            Browser.findOpen = false
+            w?.clearMatches()
+        }) { Icon(Icons.Filled.Close, contentDescription = "Close") }
+    }
+}
+
+@Composable
+fun Suggestions(tab: Tab, query: String, onPick: (String) -> Unit) {
+    val bms by Store.bookmarks.collectAsState()
+    val hist by Store.history.collectAsState()
+    val q = query.trim()
+    val list = remember(q, bms, hist) {
+        if (q.isEmpty() || q == tab.url) {
+            (bms.take(4) + hist.take(8)).distinctBy { it.url }
+        } else {
+            (bms + hist).filter { it.url.contains(q, true) || it.title.contains(q, true) }.distinctBy { it.url }.take(8)
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (q.isNotEmpty() && q != tab.url) {
+            item {
+                val isUrl = Browser.resolve(q).let { !it.contains("search?q=") && !it.contains("?q=") }
+                SuggestRow(if (isUrl) "Go to $q" else "Search for \"$q\"", Browser.resolve(q), true) { onPick(q) }
+            }
+        }
+        items(list) { p -> SuggestRow(p.title.ifBlank { p.url }, p.url, false) { onPick(p.url) } }
+    }
+}
+
+@Composable
+private fun SuggestRow(title: String, sub: String, search: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (search) Icons.Filled.Search else Icons.Filled.Public, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!search) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun DownloadFab(tab: Tab, modifier: Modifier) {
+    val n = tab.media.size
+    FloatingActionButton(
+        onClick = { Browser.grabOpen = true },
+        modifier = modifier,
+        containerColor = if (n > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (n > 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        BadgedBox(badge = { if (n > 0) Badge { Text(if (n > 99) "99+" else "$n") } }) {
+            Icon(Icons.Filled.Download, contentDescription = "Download from this page")
+        }
+    }
+}
+
+private data class Tile(val name: String, val url: String)
+
+@Composable
+fun HomePage(tab: Tab) {
+    val cs = MaterialTheme.colorScheme
+    val bms by Store.bookmarks.collectAsState()
+    val upd by Updater.state.collectAsState()
+    val tiles = remember(bms) {
+        val base = listOf(
+            Tile("Google", "https://www.google.com"), Tile("YouTube", "https://m.youtube.com"),
+            Tile("Instagram", "https://www.instagram.com"), Tile("TikTok", "https://www.tiktok.com"),
+            Tile("Facebook", "https://m.facebook.com"), Tile("X", "https://x.com"),
+            Tile("Wikipedia", "https://www.wikipedia.org"), Tile("Reddit", "https://www.reddit.com"),
+        )
+        base + bms.take(8).map { Tile(it.title.ifBlank { hostOf(it.url) }, it.url) }
+    }
+    LazyColumn(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        item {
+            Spacer(Modifier.height(36.dp))
+            Text(if (tab.incognito) "Incognito" else "Elena Browser", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = cs.primary)
+            Text(
+                if (tab.incognito) "Pages you open here are not saved in history." else "Fast browsing with a built-in downloader",
+                color = cs.onSurfaceVariant, fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(20.dp))
+            Surface(
+                shape = RoundedCornerShape(28.dp), color = cs.surfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(52.dp).clickable { Browser.focusOmni = true },
+            ) {
+                Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = cs.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Search or type web address", color = cs.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+        items(tiles.chunked(4)) { row ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                row.forEach { t ->
+                    Column(
+                        Modifier.width(78.dp).clip(RoundedCornerShape(12.dp)).clickable { Browser.go(tab, t.url) }.padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(Modifier.size(52.dp).clip(CircleShape).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
+                            Text(t.name.take(1).uppercase(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = cs.onPrimaryContainer)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                    }
+                }
+                repeat(4 - row.size) { Spacer(Modifier.width(78.dp)) }
+            }
+        }
+        item {
+            Spacer(Modifier.height(20.dp))
+            if (!Prefs.s.downloaderOn) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    colors = CardDefaults.cardColors(containerColor = cs.surfaceContainer),
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Downloader is off", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Turn it on to save videos and images from any website, including YouTube, Instagram and TikTok.",
+                            fontSize = 13.sp, color = cs.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { Prefs.update { it.copy(downloaderOn = true) } }) { Text("Turn on") }
+                    }
+                }
+            }
+            upd.info?.let { info ->
+                Spacer(Modifier.height(12.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    colors = CardDefaults.cardColors(containerColor = cs.primaryContainer),
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Update available", fontWeight = FontWeight.SemiBold, color = cs.onPrimaryContainer)
+                            Text("Version ${info.name}", fontSize = 13.sp, color = cs.onPrimaryContainer)
+                        }
+                        Button(onClick = { Browser.screen = Screen.SETTINGS }) { Text("Update") }
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
