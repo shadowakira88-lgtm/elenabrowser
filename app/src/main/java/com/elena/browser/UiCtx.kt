@@ -60,7 +60,7 @@ fun CtxMenu(h: CtxHit, onClose: () -> Unit) {
     }
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.padding(bottom = 24.dp)) {
-            val head = h.video.ifEmpty { h.img.ifEmpty { h.link } }.ifEmpty { h.page }
+            val head = h.video.ifEmpty { h.img.ifEmpty { h.link.ifEmpty { h.frame } } }.ifEmpty { h.page }
             Text(head, fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
             HorizontalDivider()
             if (!on) {
@@ -71,7 +71,8 @@ fun CtxMenu(h: CtxHit, onClose: () -> Unit) {
                     onClose()
                 }
             }
-            if (on && (h.video.isNotEmpty() || h.vkind == "video")) {
+            val isPlayer = h.video.isNotEmpty() || h.player || h.frame.isNotEmpty()
+            if (on && isPlayer) {
                 if (direct) {
                     Item(if (h.vkind == "audio") Icons.Filled.MusicNote else Icons.Filled.Videocam, if (h.vkind == "audio") "Download audio" else "Download video") {
                         Browser.grabMedia(tab, MediaItem(h.video, if (isStreamUrl(h.video)) "stream" else h.vkind, h.poster.ifEmpty { null }), Prefs.s.dest)
@@ -85,6 +86,22 @@ fun CtxMenu(h: CtxHit, onClose: () -> Unit) {
                 }
                 Item(Icons.Filled.MusicNote, "Download audio only (MP3)") {
                     Browser.grabLink(tab, h.page, true, "audio")
+                    onClose()
+                }
+                if (h.frame.startsWith("http")) {
+                    Item(Icons.Filled.Videocam, "Download video from this player") {
+                        Browser.grabLink(tab, h.frame, true)
+                        onClose()
+                    }
+                }
+                Item(Icons.Filled.Download, "Files found on this page...") {
+                    Browser.grabOpen = true
+                    onClose()
+                }
+            }
+            if (h.frame.startsWith("http")) {
+                Item(Icons.Filled.OpenInNew, "Open this player in a new tab") {
+                    Browser.newTab(h.frame, tab.incognito)
                     onClose()
                 }
             }

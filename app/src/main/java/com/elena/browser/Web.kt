@@ -128,6 +128,8 @@ for(var i=0;i<els.length&&i<12;i++){var e=els[i];var t=e.tagName;
  if(!r.img&&t=='IMG'){r.img=abs(e.currentSrc||e.src||'')}
  if(!r.img&&t=='image'){r.img=abs(e.href&&e.href.baseVal||'')}
  if(!r.img){var bg=getComputedStyle(e).backgroundImage;var m=bg&&bg.match(/url\(["']?([^"')]+)["']?\)/);if(m&&m[1].indexOf('data:')!=0)r.img=abs(m[1])}
+ if(!r.frame&&t=='IFRAME'&&e.src){r.frame=abs(e.src)}
+ if(!r.player&&(t=='CANVAS'||t=='OBJECT'||t=='EMBED'||t=='IFRAME'||/player|video|vjs|jwplayer|plyr/i.test((typeof e.className=='string'?e.className:'')+' '+(e.id||'')))){r.player=true}
  if(!r.link){var a=e.closest&&e.closest('a[href]');if(a&&a.href.indexOf('javascript:')!=0){r.link=a.href;r.text=(a.innerText||a.title||'').trim().slice(0,80)}}
 }
 return JSON.stringify(r)})"""
@@ -147,19 +149,20 @@ fun maybePrefetch(url: String) {
     if (video) YtCore.prefetch(url)
 }
 
-data class CtxHit(val link: String, val img: String, val video: String, val vkind: String, val poster: String, val text: String, val page: String, val title: String)
+data class CtxHit(val link: String, val img: String, val video: String, val vkind: String, val poster: String, val text: String, val page: String, val title: String, val frame: String = "", val player: Boolean = false)
 
 @SuppressLint("ClickableViewAccessibility")
 private fun setupLongPress(wv: WebView, tab: Tab) {
     val pt = FloatArray(2)
-    wv.setOnTouchListener { _, ev ->
-        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
-            pt[0] = ev.x
-            pt[1] = ev.y
-        }
-        false
+    val slop = android.view.ViewConfiguration.get(wv.context).scaledTouchSlop
+    var pending: Runnable? = null
+
+    fun cancel() {
+        pending?.let { mainHandler.removeCallbacks(it) }
+        pending = null
     }
-    wv.setOnLongClickListener { _ ->
+
+    fun probe() {
         val hit = wv.hitTestResult
         val nativeImg = if (hit.type == WebView.HitTestResult.IMAGE_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) hit.extra ?: "" else ""
         val nativeLink = if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) hit.extra ?: "" else ""
@@ -172,13 +175,33 @@ private fun setupLongPress(wv: WebView, tab: Tab) {
                     img = o.optString("img").ifEmpty { if (nativeImg.startsWith("http")) nativeImg else "" },
                     video = o.optString("video"), vkind = o.optString("vkind", "video"), poster = o.optString("poster"),
                     text = o.optString("text"), page = tab.url, title = tab.title,
+                    frame = o.optString("frame"), player = o.optBoolean("player", false),
                 )
-                if (c.link.isNotEmpty() || c.img.isNotEmpty() || c.video.isNotEmpty() || str.contains("\"vkind\"")) {
+                val found = c.link.isNotEmpty() || c.img.isNotEmpty() || c.video.isNotEmpty() || str.contains("\"vkind\"") ||
+                    c.frame.isNotEmpty() || c.player
+                if (found) {
                     wv.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                     mainHandler.post { Browser.ctxHit = c }
                 }
             } catch (e: Exception) {
             }
+        }
+    }
+
+    // The press is timed here, not with the WebView long-click, because video players often swallow that event.
+    wv.setOnTouchListener { _, ev ->
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                cancel()
+                pt[0] = ev.x
+                pt[1] = ev.y
+                val r = Runnable { pending = null; probe() }
+                pending = r
+                mainHandler.postDelayed(r, android.view.ViewConfiguration.getLongPressTimeout().toLong() + 50)
+            }
+            android.view.MotionEvent.ACTION_MOVE ->
+                if (Math.abs(ev.x - pt[0]) > slop || Math.abs(ev.y - pt[1]) > slop) cancel()
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL, android.view.MotionEvent.ACTION_POINTER_DOWN -> cancel()
         }
         false
     }

@@ -139,6 +139,9 @@ object YtCore {
         req.addOption("--cache-dir", File(App.instance.noBackupFilesDir, "ytcache").also { it.mkdirs() }.path)
         if (Prefs.s.dnsOn && AppProxy.port > 0) req.addOption("--proxy", "http://127.0.0.1:${AppProxy.port}")
         Cookies.file(cookieUrl)?.let { req.addOption("--cookies", it.path) }
+        // Sites that refuse unknown clients (403) accept the same identity as this browser. YouTube keeps its own.
+        val h = hostOf(cookieUrl).lowercase()
+        if (!h.contains("youtube.") && !h.contains("youtu.be")) webUa?.let { req.addOption("--user-agent", it) }
     }
 
     /** Starts reading the page in the background so the Download panel opens at once. */
@@ -254,6 +257,8 @@ object YtCore {
         val m = msg.lowercase()
         val short = if (line.length > 220) line.take(220) + "..." else line
         return when {
+            "unable to download webpage" in m && ("http error 403" in m || "forbidden" in m) ->
+                "The site refused the downloader (403). Open the video page again and let it load fully, or use the files listed below."
             "unsupported url" in m -> "No downloadable video was found on this page."
             "login required" in m || "sign in" in m || "log in" in m || "private video" in m || "requiring login" in m ||
                 "rate-limit reached" in m || "empty media response" in m ->
