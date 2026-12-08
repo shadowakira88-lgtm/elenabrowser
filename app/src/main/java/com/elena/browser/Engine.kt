@@ -300,7 +300,7 @@ object Engine {
 
 /** Plain file downloads with resume (HTTP Range). */
 object HttpJob {
-    private fun nameFromHeaders(cd: String?, url: okhttp3.HttpUrl, title: String, mime: String?): String {
+    private fun nameFromHeaders(cd: String?, url: okhttp3.HttpUrl, title: String, mime: String?, hint: String? = null): String {
         var name: String? = null
         if (cd != null) {
             Regex("filename\\*\\s*=\\s*[^']*'[^']*'([^;]+)", RegexOption.IGNORE_CASE).find(cd)?.let {
@@ -318,7 +318,8 @@ object HttpJob {
         if (!n.substringAfterLast('.', "").let { it.length in 1..5 }) {
             val ext = mime?.substringBefore(';')?.trim()?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
             val base = if (title.isNotBlank() && (n == "file" || !n.contains('.'))) safeName(title) else n
-            n = if (ext != null && ext != "bin") "$base.$ext" else base
+            val use = if (ext != null && ext != "bin") ext else hint
+            n = if (use != null) "$base.$use" else base
         }
         return n
     }
@@ -330,7 +331,7 @@ object HttpJob {
         val part = File(work, "data.part")
         var have = if (part.exists()) part.length() else 0L
         val rb = Request.Builder().url(it0.url)
-        for ((k, v) in it0.headers) if (k != "Cookie-Page") rb.header(k, v)
+        for ((k, v) in it0.headers) if (k != "Cookie-Page" && k != "Ext-Hint") rb.header(k, v)
         try {
             CookieManager.getInstance().getCookie(it0.url)?.let { rb.header("Cookie", it) }
         } catch (e: Exception) {
@@ -366,7 +367,7 @@ object HttpJob {
                     } else {
                         body.contentLength()
                     }
-                    val name = it0.fileName ?: nameFromHeaders(r.header("Content-Disposition"), r.request.url, it0.title, r.header("Content-Type"))
+                    val name = it0.fileName ?: nameFromHeaders(r.header("Content-Disposition"), r.request.url, it0.title, r.header("Content-Type"), it0.headers["Ext-Hint"])
                     val etag = r.header("ETag")?.takeIf { !it.startsWith("W/") } ?: r.header("Last-Modified")
                     Downloads.update(id) { copy(fileName = name, etag = etag, total = maxOf(total, 0L), title = if (title == hostOf(url) || title.isBlank()) name else title) }
                     var done = have

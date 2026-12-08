@@ -171,7 +171,7 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                android.webkit.URLUtil.guessFileName(m.url, null, null), maxLines = 1,
+                                android.webkit.URLUtil.guessFileName(m.url, null, null).let { if (it.endsWith(".bin")) (if (m.kind == "image") "Image" else "Video") else it }, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
                             )
                             Text(

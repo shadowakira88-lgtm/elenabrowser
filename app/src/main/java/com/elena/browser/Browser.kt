@@ -220,16 +220,19 @@ object Browser {
             toast("This kind of download cannot be saved directly. Use the Downloader button on the page.")
             return
         }
-        val name = android.webkit.URLUtil.guessFileName(url, cd, mime)
+        val guess = android.webkit.URLUtil.guessFileName(url, cd, mime)
+        val noName = guess.endsWith(".bin") || guess.startsWith("downloadfile")
+        val name = if (noName) tab.title.ifBlank { hostOf(url) } else guess
         val headers = HashMap<String, String>()
         if (tab.url.isNotBlank()) headers["Referer"] = tab.url
         if (!ua.isNullOrBlank()) headers["User-Agent"] = ua
+        if (noName && mime?.startsWith("video/") == true) headers["Ext-Hint"] = "mp4"
         checkStorage()
         if (mime == "application/x-bittorrent" || url.substringBefore('?').endsWith(".torrent")) {
             val id = Downloads.enqueueTorrent(url, null)
             Downloads.update(id) { copy(headers = headers) }
         } else {
-            Downloads.enqueueHttp(url, name, name, headers)
+            Downloads.enqueueHttp(url, if (noName) null else name, name, headers)
         }
         toast("Download started: $name")
     }
@@ -244,8 +247,14 @@ object Browser {
             headers["Cookie-Page"] = tab.url
             Downloads.enqueueYt(m.url, title, m.poster, "best", dest, headers)
         } else {
-            val name = android.webkit.URLUtil.guessFileName(m.url, null, null)
-            Downloads.enqueueHttp(m.url, name, name, headers, dest, m.poster ?: if (m.kind == "image") m.url else null)
+            val guess = android.webkit.URLUtil.guessFileName(m.url, null, null)
+            if (guess.endsWith(".bin") || guess.startsWith("downloadfile")) {
+                // The address has no file name (like .../get_file/53/abc/20). Name it after the page and let the server's type give the extension.
+                headers["Ext-Hint"] = if (m.kind == "image") "jpg" else "mp4"
+                Downloads.enqueueHttp(m.url, null, title, headers, dest, m.poster ?: if (m.kind == "image") m.url else null)
+            } else {
+                Downloads.enqueueHttp(m.url, guess, guess, headers, dest, m.poster ?: if (m.kind == "image") m.url else null)
+            }
         }
     }
 
