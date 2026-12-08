@@ -306,6 +306,11 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
         if (t.isNotBlank()) tab.title = t
         if (!tab.incognito && url.startsWith("http")) Store.addHistory(t, url)
         if (Prefs.s.downloaderOn) view.evaluateJavascript(SCAN_JS, null)
+        if (Prefs.s.blockAds) {
+            view.evaluateJavascript(AdBlock.CLEAN_JS, null)
+            view.postDelayed({ view.evaluateJavascript(AdBlock.CLEAN_JS, null) }, 2000)
+            view.postDelayed({ view.evaluateJavascript(AdBlock.CLEAN_JS, null) }, 6000)
+        }
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -387,7 +392,8 @@ private class ElenaChrome(private val a: Activity, private val tab: Tab) : WebCh
 
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
         if (Prefs.s.blockPopups && !isUserGesture) return false
-        val t = Browser.newTab(null, tab.incognito, true, tab)
+        // Pages open extra windows for ads and for target=_blank links. Keep the person on the page: add the tab behind.
+        val t = Browser.newTab(null, tab.incognito, !Prefs.s.blockAppJumps, tab)
         val wv = Browser.ensureWeb(t)
         val transport = resultMsg.obj as WebView.WebViewTransport
         transport.webView = wv
