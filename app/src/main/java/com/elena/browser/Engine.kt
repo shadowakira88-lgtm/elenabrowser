@@ -210,7 +210,7 @@ object Engine {
     private suspend fun deliverLocal(id: String, dir: File) {
         val it = Downloads.get(id) ?: return
         if (!Perm.hasStorage(app)) {
-            throw Permanent("Allow 'All files access' for Elena Browser (Settings > Downloader) so it can save into ${dir.path}")
+            throw Permanent("Allow 'All files access' for Shadow Browser (Settings > Downloader) so it can save into ${dir.path}")
         }
         dir.mkdirs()
         if (!dir.isDirectory || !dir.canWrite()) throw Permanent("Cannot write to ${dir.path}")

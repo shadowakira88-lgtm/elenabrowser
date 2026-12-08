@@ -53,7 +53,7 @@ fun DnsScreen() {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Text(
-                    "Pages, downloads and updates of Elena Browser look up websites with the DNS you choose here. The rest of the phone keeps its own DNS.",
+                    "Pages, downloads and updates of Shadow Browser look up websites with the DNS you choose here. The rest of the phone keeps its own DNS.",
                     fontSize = 13.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(16.dp),
                 )
                 SwitchRow("Use in-app DNS", if (s.dnsOn) "On: using ${AppDns.preset()?.name ?: "your choice"}" else "Off: using the phone DNS", s.dnsOn) { v ->

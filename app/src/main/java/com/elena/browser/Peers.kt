@@ -47,7 +47,7 @@ object Peers {
                 if (c.moveToFirst()) c.getString(0) else "[]"
             } ?: throw PeerException("Shadow Explorer is not installed. Install it with ElenaInstaller and pair your phones first.")
         } catch (e: SecurityException) {
-            throw PeerException("Elena Browser may not read the paired devices yet. Install Shadow Explorer first, then reinstall or update Elena Browser.")
+            throw PeerException("Shadow Browser may not read the paired devices yet. Install Shadow Explorer first, then reinstall or update Shadow Browser.")
         } catch (e: IllegalArgumentException) {
             throw PeerException("Shadow Explorer is not installed. Install it with ElenaInstaller and pair your phones first.")
         }

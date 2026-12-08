@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -58,7 +59,7 @@ private fun openSys(ctx: Context, i: Intent) {
         try {
             ctx.startActivity(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e2: Exception) {
-            toast("Open Android Settings > Apps > Elena Browser")
+            toast("Open Android Settings > Apps > Shadow Browser")
         }
     }
 }
@@ -194,7 +195,7 @@ fun SettingsScreen() {
                     SwitchRow("No battery limit", "Lets long downloads keep going with the screen off.", Perm.unrestrictedBattery(ctx)) {
                         openSys(ctx, Perm.batteryIntent())
                     }
-                    SwitchRow("Install updates", "Lets Elena Browser install its own updates.", Perm.canInstall(ctx)) {
+                    SwitchRow("Install updates", "Lets Shadow Browser install its own updates.", Perm.canInstall(ctx)) {
                         openSys(ctx, Perm.installIntent(ctx))
                     }
                 }
@@ -213,7 +214,7 @@ fun SettingsScreen() {
                 SwitchRow("Stop pages opening other apps", "A tap on a page can only open a new tab, never jump to another app or store.", s.blockAppJumps) { v -> Prefs.update { it.copy(blockAppJumps = v) } }
                 SwitchRow("Third-party cookies", "Applies to new tabs.", s.thirdPartyCookies) { v -> Prefs.update { it.copy(thirdPartyCookies = v) } }
                 ClickRow("Clear browsing data", "History, cookies and cache") { clearDialog = true }
-                ClickRow("Make Elena Browser your default browser", null) {
+                ClickRow("Make Shadow Browser your default browser", null) {
                     try {
                         ctx.startActivity(Intent(AndroidSettings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     } catch (e: Exception) {
@@ -232,7 +233,16 @@ fun SettingsScreen() {
 
                 Section("About and updates")
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text("Elena Browser ${BuildConfig.VERSION_NAME}", fontSize = 15.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.res.painterResource(R.drawable.shadow_logo),
+                            contentDescription = null,
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text("Shadow Browser ${BuildConfig.VERSION_NAME}", fontSize = 15.sp)
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Spacer(Modifier.height(6.dp))
                     when {
                         upd.downloading -> {

@@ -1,4 +1,4 @@
-# Elena Browser
+# Shadow Browser
 
 A Chrome-like Android browser with a built-in downloader.
 

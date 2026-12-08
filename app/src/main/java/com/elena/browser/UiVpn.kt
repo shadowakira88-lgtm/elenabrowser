@@ -97,7 +97,7 @@ fun VpnScreen() {
                                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                             )
                             Text(
-                                "Covers pages and downloads of Elena Browser only. The rest of the phone is not affected.",
+                                "Covers pages and downloads of Shadow Browser only. The rest of the phone is not affected.",
                                 fontSize = 12.sp, color = cs.onSurfaceVariant,
                             )
                         }

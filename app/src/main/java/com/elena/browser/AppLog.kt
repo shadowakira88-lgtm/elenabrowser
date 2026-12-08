@@ -48,7 +48,7 @@ object AppLog {
         }
         val s = Prefs.s
         return buildString {
-            appendLine("Elena Browser ${BuildConfig.VERSION_NAME}")
+            appendLine("Shadow Browser ${BuildConfig.VERSION_NAME}")
             appendLine("Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}), ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
             appendLine("yt-dlp: ${YtCore.version.value ?: "unknown"}, engine ready: ${YtCore.ready}${YtCore.error?.let { ", error: $it" } ?: ""}")
             appendLine("Downloader: ${s.downloaderOn}, use logins: ${s.useCookies}, Wi-Fi only: ${s.wifiOnly}")
@@ -70,7 +70,7 @@ object AppLog {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Elena Browser log")
+                putExtra(Intent.EXTRA_SUBJECT, "Shadow Browser log")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val chooser = Intent.createChooser(send, "Share log").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

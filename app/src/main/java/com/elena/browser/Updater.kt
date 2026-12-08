@@ -70,7 +70,7 @@ object Updater {
         val info = state.value.info ?: return
         if (state.value.downloading) return
         if (!ctx.packageManager.canRequestPackageInstalls()) {
-            toast("Allow \"Install unknown apps\" for Elena Browser, then tap Update again")
+            toast("Allow \"Install unknown apps\" for Shadow Browser, then tap Update again")
             try {
                 ctx.startActivity(
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))

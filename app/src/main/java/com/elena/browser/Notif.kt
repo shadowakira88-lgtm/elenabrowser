@@ -54,7 +54,7 @@ object Notif {
         )
         val b = NotificationCompat.Builder(ctx, CH)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(if (act.size == 1) act[0].title else "Elena Browser downloads")
+            .setContentTitle(if (act.size == 1) act[0].title else "Shadow Browser downloads")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -169,7 +169,7 @@ fun Root() {
         AlertDialog(
             onDismissRequest = { Browser.storageAsk = false },
             title = { Text("Allow file access") },
-            text = { Text("Elena Browser needs permission to save downloads into your folders. Tap Allow, then switch on \"Allow access to manage all files\".") },
+            text = { Text("Shadow Browser needs permission to save downloads into your folders. Tap Allow, then switch on \"Allow access to manage all files\".") },
             confirmButton = {
                 TextButton(onClick = {
                     Browser.storageAsk = false
@@ -547,8 +547,16 @@ fun HomePage(tab: Tab) {
     }
     LazyColumn(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         item {
-            Spacer(Modifier.height(36.dp))
-            Text(if (tab.incognito) "Incognito" else "Elena Browser", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = cs.primary)
+            Spacer(Modifier.height(28.dp))
+            if (!tab.incognito) {
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(R.drawable.shadow_logo),
+                    contentDescription = "Shadow Browser",
+                    modifier = Modifier.size(96.dp).clip(RoundedCornerShape(22.dp)),
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            Text(if (tab.incognito) "Incognito" else "Shadow Browser", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = cs.primary)
             Text(
                 if (tab.incognito) "Pages you open here are not saved in history." else "Fast browsing with a built-in downloader",
                 color = cs.onSurfaceVariant, fontSize = 13.sp,
