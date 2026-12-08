@@ -262,7 +262,7 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
                 return true
             }
             "intent" -> {
-                if (!request.hasGesture()) return true
+                if (Prefs.s.blockAppJumps || !request.hasGesture()) return true
                 try {
                     val i = Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME)
                     i.addCategory(Intent.CATEGORY_BROWSABLE)
@@ -278,6 +278,7 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
                 return true
             }
             else -> {
+                if (Prefs.s.blockAppJumps && scheme != "tel" && scheme != "mailto") return true
                 if (!request.hasGesture()) return true
                 try {
                     a.startActivity(Intent(Intent.ACTION_VIEW, u))
@@ -320,6 +321,9 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        if (Prefs.s.blockAds && !request.isForMainFrame && AdBlock.isAd(request.url.host)) {
+            return WebResourceResponse("text/plain", "UTF-8", 200, "OK", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
+        }
         if (Prefs.s.downloaderOn) {
             val u = request.url.toString()
             val k = sniffKind(u)
