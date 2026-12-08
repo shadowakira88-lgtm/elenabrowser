@@ -299,7 +299,12 @@ object YtCore {
         val m = msg.lowercase()
         val trimmed = line.substringBefore("; please report")
         val short = if (trimmed.length > 220) trimmed.take(220) + "..." else trimmed
+        val needBrowser = "Press and hold the video, then choose \"Files found on this page\" and download a file from the list."
         return when {
+            "keyerror" in m || "an extractor error has occurred" in m ->
+                "This site gave the downloader a page it cannot read, because it only trusts a real browser. $needBrowser"
+            "impersonat" in m && ("connection reset" in m || "connection abort" in m) ->
+                "This site cut the connection because the downloader does not look like a real browser. $needBrowser"
             "unable to download webpage" in m && ("http error 403" in m || "forbidden" in m) && "impersonat" in m ->
                 "This site only accepts a real browser, and the downloader engine cannot act like one. Press and hold the video, then choose \"Files found on this page\" and download a file from the list."
             "unable to download webpage" in m && ("http error 403" in m || "forbidden" in m) ->

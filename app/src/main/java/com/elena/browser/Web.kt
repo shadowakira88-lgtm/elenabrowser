@@ -329,7 +329,7 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
         if (Prefs.s.blockAds && !request.isForMainFrame && AdBlock.isAd(request.url.host)) {
             return WebResourceResponse("text/plain", "UTF-8", 200, "OK", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
         }
-        if (Prefs.s.downloaderOn) {
+        run {
             val u = request.url.toString()
             val k = sniffKind(u)
             if (k != null) mainHandler.post { tab.addMedia(listOf(MediaItem(u, k))) }
