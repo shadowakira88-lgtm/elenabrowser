@@ -61,7 +61,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
+
+/** One picture from a saved video file, so the Downloads list shows what it is. */
+private val frameCache = java.util.concurrent.ConcurrentHashMap<String, android.graphics.Bitmap>()
+
+private fun savedFrame(path: String): android.graphics.Bitmap? {
+    frameCache[path]?.let { return it }
+    val r = android.media.MediaMetadataRetriever()
+    return try {
+        r.setDataSource(path)
+        val f = r.getFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: r.getFrameAtTime(0)
+        f?.let {
+            val b = android.graphics.Bitmap.createScaledBitmap(it, 160, (160f * it.height / it.width.coerceAtLeast(1)).toInt().coerceAtLeast(1), true)
+            frameCache[path] = b
+            b
+        }
+    } catch (e: Throwable) {
+        null
+    } finally {
+        try { r.release() } catch (e: Throwable) { }
+    }
+}
 
 fun openSaved(ctx: Context, path: String) {
     try {
@@ -243,9 +267,20 @@ private fun DownloadRow(d: DlItem) {
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Top,
     ) {
+        val saved = if (canOpen) d.outs[0] else null
+        val frame by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, saved, d.thumb) {
+            if (d.thumb == null && saved != null && mimeOf(saved).startsWith("video")) {
+                value = withContext(Dispatchers.IO) { savedFrame(saved) }
+            }
+        }
         Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(cs.surfaceVariant), contentAlignment = Alignment.Center) {
             if (d.thumb != null) {
                 AsyncImage(model = d.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else if (frame != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = frame!!.asImageBitmap(), contentDescription = null,
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                )
             } else {
                 Icon(
                     when {

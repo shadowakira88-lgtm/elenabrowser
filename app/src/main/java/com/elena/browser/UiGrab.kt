@@ -177,9 +177,12 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
     val sel = remember { mutableStateListOf<String>() }
     val cs = MaterialTheme.colorScheme
     val media = tab.media.toList()
-    val videos = media.filter { it.kind != "image" && !isAd(it.url) }
-        .distinctBy { it.url.substringBefore('?') }
+    var showAllVideos by remember { mutableStateOf(false) }
+    val allVideos = media.filter { it.kind != "image" && !isAd(it.url) }
+        .map { it.copy(url = cleanMediaUrl(it.url)) }
+        .distinctBy { it.url }
         .sortedWith(compareByDescending<MediaItem> { qualityOf(it.url) }.thenBy { it.kind == "stream" })
+    val videos = if (showAllVideos) allVideos else allVideos.take(5)
     val sizes = remember { mutableStateMapOf<String, Long>() }
     LaunchedEffect(videos.map { it.url }) {
         withContext(Dispatchers.IO) {
@@ -227,6 +230,11 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
                 item {
                     Spacer(Modifier.height(16.dp))
                     Text("Media found on this page", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Video and picture files that this page loaded by itself. Some are only the picture or only the sound of a video, " +
+                            "or just a small piece. For a normal video use \"Download video\" above.",
+                        fontSize = 11.sp, color = cs.onSurfaceVariant,
+                    )
                     Spacer(Modifier.height(4.dp))
                 }
                 items(videos, key = { it.url }) { m ->
@@ -263,6 +271,7 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
                             )
                             Text(
                                 (if (m.kind == "stream") "Stream  -  " else "") +
+                                    (when (dashPart(m.url)) { "audio" -> "Sound only  -  "; "video" -> "Picture only, no sound  -  "; else -> "" }) +
                                     (qualityOf(m.url).takeIf { it > 0 }?.let { "${it}p  -  " } ?: "") +
                                     (sizes[m.url]?.takeIf { it > 0 }?.let { fmtSize(it) + "  -  " } ?: "") + hostOf(m.url), maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, fontSize = 11.sp, color = cs.onSurfaceVariant,
@@ -274,6 +283,13 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
                                 toast("Added to Downloads")
                             }
                         }) { Icon(Icons.Filled.Download, contentDescription = "Download") }
+                    }
+                }
+            }
+            if (allVideos.size > 5) {
+                item {
+                    TextButton(onClick = { showAllVideos = !showAllVideos }) {
+                        Text(if (showAllVideos) "Show fewer" else "Show ${allVideos.size - 5} more")
                     }
                 }
             }

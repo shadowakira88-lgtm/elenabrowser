@@ -253,7 +253,8 @@ object Browser {
         }
     }
 
-    fun grabMedia(tab: Tab, m: MediaItem, dest: Dest) {
+    fun grabMedia(tab: Tab, m0: MediaItem, dest: Dest) {
+        val m = m0.copy(url = cleanMediaUrl(m0.url))
         checkStorage()
         val headers = HashMap<String, String>()
         if (tab.url.isNotBlank()) headers["Referer"] = tab.url
@@ -310,3 +311,37 @@ object Browser {
 }
 
 class DlAsk(val name: String, val go: (Dest) -> Unit, val streamy: Boolean = false)
+
+/**
+ * Instagram and Facebook serve a video in many small pieces: the address carries bytestart= and byteend=, and asking for
+ * it gives only that slice (often a tiny index that does not play). Without those two the server sends the whole track.
+ */
+fun cleanMediaUrl(url: String): String {
+    if (!url.contains("bytestart=") && !url.contains("byteend=")) return url
+    return try {
+        val u = android.net.Uri.parse(url)
+        val b = u.buildUpon().clearQuery()
+        for (k in u.queryParameterNames) {
+            if (k == "bytestart" || k == "byteend") continue
+            for (v in u.getQueryParameters(k)) b.appendQueryParameter(k, v)
+        }
+        b.build().toString()
+    } catch (e: Exception) {
+        url
+    }
+}
+
+/** "audio" or "video" when the address says the file holds only the sound or only the picture of a video; otherwise "". */
+fun dashPart(url: String): String {
+    return try {
+        val efg = android.net.Uri.parse(url).getQueryParameter("efg") ?: return ""
+        val txt = String(android.util.Base64.decode(efg, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP), Charsets.UTF_8).lowercase()
+        when {
+            "audio" in txt -> "audio"
+            "dash" in txt && "video" in txt -> "video"
+            else -> ""
+        }
+    } catch (e: Exception) {
+        ""
+    }
+}
