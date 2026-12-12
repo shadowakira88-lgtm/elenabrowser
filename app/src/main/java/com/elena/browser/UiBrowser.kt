@@ -184,6 +184,7 @@ fun Root() {
         )
     }
     Browser.dlAsk?.let { DlAskDialog(it) { Browser.dlAsk = null } }
+    Browser.openAsk?.let { OpenAskDialog(it) { Browser.openAsk = null } }
     Browser.ctxHit?.let { CtxMenu(it) { Browser.ctxHit = null } }
     if (Browser.addTorrent) AddTorrentDialog()
 }

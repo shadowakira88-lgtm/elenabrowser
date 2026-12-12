@@ -65,6 +65,9 @@ object Browser {
 
     /** Set while the "download to this phone or a paired phone" question is on screen. */
     var dlAsk by mutableStateOf<DlAsk?>(null)
+
+    /** Path of a finished download waiting for the "open with" choice. */
+    var openAsk by mutableStateOf<String?>(null)
     var lastPeerDest: Dest? = null
 
     /** Asks where a direct download goes (when the setting is on), then calls [go] with the chosen place. */

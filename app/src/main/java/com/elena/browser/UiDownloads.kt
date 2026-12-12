@@ -74,14 +74,78 @@ fun openSaved(ctx: Context, path: String) {
             toast("Saved in ${f.path}")
             return
         }
-        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-        ctx.startActivity(
-            Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeOf(f.name))
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        when (Prefs.s.openWith) {
+            "explorer" -> openInExplorer(ctx, f)
+            "other" -> openWithOther(ctx, f)
+            else -> Browser.openAsk = f.path
+        }
     } catch (e: Exception) {
         toast("No app can open this file")
     }
+}
+
+/** Opens the file in the viewer of Shadow Explorer (pictures and videos of the same folder can be swiped). */
+fun openInExplorer(ctx: Context, f: File) {
+    try {
+        ctx.startActivity(
+            Intent("com.elena.explorer.VIEW").setPackage("com.elena.explorer").putExtra("path", f.path)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    } catch (e: Exception) {
+        toast("Shadow Explorer is not installed or too old. Opening with another app.")
+        openWithOther(ctx, f)
+    }
+}
+
+/** Lets Android list the apps that can open the file, so the person picks (no fixed default like Google Photos). */
+fun openWithOther(ctx: Context, f: File) {
+    try {
+        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeOf(f.name))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity(Intent.createChooser(view, "Open with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Exception) {
+        toast("No app can open this file")
+    }
+}
+
+@androidx.compose.runtime.Composable
+fun OpenAskDialog(path: String, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var always by remember { mutableStateOf(false) }
+    val f = File(path)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Open with") },
+        text = {
+            Column {
+                Text(f.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().clickable { always = !always },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.Checkbox(checked = always, onCheckedChange = { always = it })
+                    Text("Always do this (change it later in Settings)", fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                androidx.compose.material3.TextButton(onClick = {
+                    if (always) Prefs.update { it.copy(openWith = "explorer") }
+                    onClose()
+                    openInExplorer(ctx, f)
+                }) { Text("Shadow Explorer viewer") }
+                androidx.compose.material3.TextButton(onClick = {
+                    if (always) Prefs.update { it.copy(openWith = "other") }
+                    onClose()
+                    openWithOther(ctx, f)
+                }) { Text("Other app...") }
+            }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onClose) { Text("Cancel") } },
+    )
 }
 
 private fun pct(d: DlItem) = if (d.progress > 0f) "${(d.progress * 100).toInt()}%" else null
