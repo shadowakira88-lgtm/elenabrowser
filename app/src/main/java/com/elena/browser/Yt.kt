@@ -315,6 +315,11 @@ object YtCore {
                 "This needs you to be signed in. Log in to the site in this browser, keep 'Use my login' ON in Settings, then retry."
             "video unavailable" in m || "not available" in m || "has been removed" in m || "no video formats" in m ||
                 "requested format is not available" in m || "is not a valid url" in m || "geo" in m && "restrict" in m -> short
+            "regexnotfound" in m || "unable to extract" in m ->
+                (if (short.startsWith("raise ") || short.length < 8) "" else "$short. ") +
+                    "The downloader could not read this page. The site probably changed or wants you to be logged in. " +
+                    "Log in to the site in this browser and Try again, or open Settings > Downloader > Update engine. " +
+                    "You can also use \"Download anyway\" or the files listed below."
             "unable to download webpage" in m && "http error 4" in m ->
                 "$short (the site may have changed - try Settings > Downloader > Update engine)"
             else -> null
