@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import androidx.compose.ui.graphics.asImageBitmap
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.launch
@@ -111,6 +112,30 @@ private fun headSize(url: String, referer: String): Long {
     }
 }
 
+/** One picture from the video itself, so the person can tell what it is (and spot ads). */
+private fun frameOf(url: String, referer: String): android.graphics.Bitmap? {
+    val r = android.media.MediaMetadataRetriever()
+    return try {
+        val h = HashMap<String, String>()
+        if (referer.isNotBlank()) h["Referer"] = referer
+        webUa?.let { h["User-Agent"] = it }
+        try {
+            android.webkit.CookieManager.getInstance().getCookie(url)?.let { h["Cookie"] = it }
+        } catch (e: Exception) {
+        }
+        r.setDataSource(url, h)
+        val f = r.getFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: r.getFrameAtTime(0)
+        f?.let { android.graphics.Bitmap.createScaledBitmap(it, 192, (192f * it.height / it.width.coerceAtLeast(1)).toInt().coerceAtLeast(1), true) }
+    } catch (e: Throwable) {
+        null
+    } finally {
+        try {
+            r.release()
+        } catch (e: Throwable) {
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GrabSheet(tab: Tab, onClose: () -> Unit) {
@@ -121,6 +146,7 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val media = tab.media.toList()
     val videos = media.filter { it.kind != "image" && !isAd(it.url) }
+        .distinctBy { it.url.substringBefore('?') }
         .sortedWith(compareByDescending<MediaItem> { qualityOf(it.url) }.thenBy { it.kind == "stream" })
     val sizes = remember { mutableStateMapOf<String, Long>() }
     LaunchedEffect(videos.map { it.url }) {
@@ -128,6 +154,15 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
             for (m in videos.take(30)) {
                 if (m.kind == "stream" || m.url in sizes) continue
                 sizes[m.url] = headSize(m.url, tab.url)
+            }
+        }
+    }
+    val thumbs = remember { mutableStateMapOf<String, android.graphics.Bitmap>() }
+    LaunchedEffect(videos.map { it.url }) {
+        withContext(Dispatchers.IO) {
+            for (m in videos.take(24)) {
+                if (m.poster != null || m.kind == "audio" || m.url in thumbs) continue
+                frameOf(m.url, tab.url)?.let { thumbs[m.url] = it }
             }
         }
     }
@@ -164,10 +199,30 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
                 }
                 items(videos, key = { it.url }) { m ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            if (m.kind == "audio") Icons.Filled.MusicNote else Icons.Filled.Videocam,
-                            contentDescription = null, tint = cs.onSurfaceVariant,
-                        )
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.size(width = 96.dp, height = 60.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                                .background(cs.surfaceContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val bmp = thumbs[m.url]
+                            if (m.poster != null) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(m.poster).build(),
+                                    contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                                )
+                            } else if (bmp != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = bmp.asImageBitmap(), contentDescription = null,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(
+                                    if (m.kind == "audio") Icons.Filled.MusicNote else Icons.Filled.Videocam,
+                                    contentDescription = null, tint = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
