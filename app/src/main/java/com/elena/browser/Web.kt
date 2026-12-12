@@ -282,7 +282,17 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
         val u = request.url
         val scheme = u.scheme ?: return false
         when (scheme) {
-            "http", "https", "about", "data", "blob", "javascript" -> return false
+            "http", "https" -> {
+                val lang = tab.translateLang
+                if (lang != null && request.isForMainFrame && !Browser.isTranslateHost(u.host)) {
+                    // this tab is translating: keep translating the pages it opens (other tabs are not touched)
+                    tab.translatedFrom = u.toString()
+                    view.loadUrl(Browser.translatedUrl(u.toString(), lang))
+                    return true
+                }
+                return false
+            }
+            "about", "data", "blob", "javascript" -> return false
             "magnet" -> {
                 Browser.confirmTorrent(u.toString())
                 return true

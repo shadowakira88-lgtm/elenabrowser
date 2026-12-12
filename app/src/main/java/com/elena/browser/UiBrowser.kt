@@ -474,14 +474,16 @@ fun BrowserMenu(tab: Tab, open: Boolean, close: () -> Unit) {
                 close()
             },
         )
-        val translated = tab.translatedFrom != null && (tab.url.contains("translate.goog") || tab.url.contains("translate.google"))
+        val translated = Browser.isTranslated(tab)
         DropdownMenuItem(
-            text = { Text(if (translated) "Show original" else "Translate…") },
+            text = { Text("Translate…") },
             enabled = tab.url.isNotBlank(),
-            onClick = {
-                if (translated) Browser.showOriginal(tab) else Browser.translateAsk = tab
-                close()
-            },
+            onClick = { Browser.translateAsk = tab; close() },
+        )
+        DropdownMenuItem(
+            text = { Text("Show original") },
+            enabled = translated,
+            onClick = { Browser.showOriginal(tab); close() },
         )
         DropdownMenuItem(
             text = { Text("Share") },

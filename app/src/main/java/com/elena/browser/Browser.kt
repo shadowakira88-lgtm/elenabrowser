@@ -35,6 +35,9 @@ class Tab(val id: Int, val incognito: Boolean) {
     /** The original address while this tab shows a translated copy of it. */
     var translatedFrom: String? = null
 
+    /** Target language while this tab (and only this tab) keeps translating the pages it opens. */
+    var translateLang: String? = null
+
     /** Saved web view state (back/forward list) from the last run, used once when the web view is created. */
     var state: ByteArray? = null
 
@@ -89,13 +92,35 @@ object Browser {
             return
         }
         Prefs.translateLang = lang
-        go(tab, "https://translate.google.com/translate?sl=auto&tl=$lang&u=" + android.net.Uri.encode(orig))
+        tab.translateLang = lang
         tab.translatedFrom = orig
+        go(tab, translatedUrl(orig, lang))
     }
 
+    fun translatedUrl(orig: String, lang: String) =
+        "https://translate.google.com/translate?sl=auto&tl=$lang&u=" + android.net.Uri.encode(orig)
+
+    fun isTranslateHost(host: String?) = host != null && (host.endsWith(".translate.goog") || host == "translate.google.com")
+
+    /** The real address behind a translated page address. */
+    fun originalOf(tab: Tab): String? {
+        val u = android.net.Uri.parse(tab.url)
+        val h = u.host ?: return tab.translatedFrom
+        if (h == "translate.google.com") return u.getQueryParameter("u") ?: tab.translatedFrom
+        if (h.endsWith(".translate.goog")) {
+            val host = h.removeSuffix(".translate.goog").replace("--", "\u0000").replace('-', '.').replace("\u0000", "-")
+            val q = u.encodedQuery?.split('&')?.filter { it.isNotEmpty() && !it.startsWith("_x_tr_") }?.joinToString("&")
+            return "https://" + host + (u.encodedPath ?: "/") + (if (q.isNullOrEmpty()) "" else "?$q")
+        }
+        return tab.translatedFrom
+    }
+
+    fun isTranslated(tab: Tab) = tab.translateLang != null && isTranslateHost(android.net.Uri.parse(tab.url).host)
+
     fun showOriginal(tab: Tab) {
-        val o = tab.translatedFrom ?: return
+        val o = originalOf(tab) ?: return
         tab.translatedFrom = null
+        tab.translateLang = null
         go(tab, o)
     }
     var lastPeerDest: Dest? = null
