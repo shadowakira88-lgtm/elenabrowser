@@ -369,7 +369,10 @@ fun TopBar(tab: Tab, focused: Boolean, setFocused: (Boolean) -> Unit, text: Text
         Spacer(Modifier.width(4.dp))
         Box(
             Modifier.size(34.dp).border(BorderStroke(2.dp, cs.onSurface), RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))
-                .clickable { Browser.screen = Screen.TABS },
+                .clickable {
+                    Browser.current()?.let { captureThumb(it) }
+                    Browser.screen = Screen.TABS
+                },
             contentAlignment = Alignment.Center,
         ) {
             Text("${Browser.tabs.size}", fontWeight = FontWeight.Bold, fontSize = 14.sp)

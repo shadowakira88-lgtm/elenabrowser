@@ -3,6 +3,14 @@ package com.elena.browser
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -52,6 +60,7 @@ fun TopTitle(title: String, onBack: () -> Unit, actions: @Composable () -> Unit 
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TabsScreen() {
     val cs = MaterialTheme.colorScheme
@@ -75,32 +84,64 @@ fun TabsScreen() {
         ) {
             items(Browser.tabs.toList(), key = { it.id }) { t ->
                 val selected = Browser.current() === t
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        Browser.cur = Browser.tabs.indexOf(t).coerceAtLeast(0)
-                        Browser.screen = Screen.BROWSER
-                    },
-                    colors = CardDefaults.cardColors(containerColor = if (t.incognito) cs.primaryContainer else if (selected) cs.surfaceContainerHigh else cs.surfaceContainer),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val fav = t.favicon
-                            if (fav != null) {
-                                Image(fav.asImageBitmap(), contentDescription = null, modifier = Modifier.size(18.dp))
-                            } else {
-                                Icon(if (t.incognito) Icons.Filled.VisibilityOff else Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+                    if (v != SwipeToDismissBoxValue.Settled) {
+                        Browser.closeTab(t)
+                        true
+                    } else false
+                })
+                SwipeToDismissBox(state = dismiss, backgroundContent = {}) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            Browser.cur = Browser.tabs.indexOf(t).coerceAtLeast(0)
+                            Browser.screen = Screen.BROWSER
+                        },
+                        colors = CardDefaults.cardColors(containerColor = if (t.incognito) cs.primaryContainer else if (selected) cs.surfaceContainerHigh else cs.surfaceContainer),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                val fav = t.favicon
+                                if (fav != null) {
+                                    Image(fav.asImageBitmap(), contentDescription = null, modifier = Modifier.size(18.dp))
+                                } else {
+                                    Icon(if (t.incognito) Icons.Filled.VisibilityOff else Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(t.displayTitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { Browser.closeTab(t) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Close tab", modifier = Modifier.size(18.dp))
+                                }
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Text(t.displayTitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { Browser.closeTab(t) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Filled.Close, contentDescription = "Close tab", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.height(8.dp))
+                            val img = t.thumb
+                            Box(Modifier.fillMaxWidth().height(if (t.hideContent || img == null) 56.dp else 150.dp).clip(RoundedCornerShape(10.dp))) {
+                                if (!t.hideContent && img != null) {
+                                    Image(
+                                        img.asImageBitmap(), contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter,
+                                    )
+                                } else {
+                                    Column(Modifier.fillMaxSize().padding(end = 36.dp), verticalArrangement = Arrangement.Center) {
+                                        Text(if (t.url.isBlank()) "New tab" else hostOf(t.url), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = cs.onSurfaceVariant)
+                                        if (t.incognito) Text("Incognito", fontSize = 11.sp, color = cs.primary)
+                                    }
+                                }
+                                if (t.url.isNotBlank()) {
+                                    IconButton(
+                                        onClick = { t.hideContent = !t.hideContent },
+                                        modifier = Modifier.align(Alignment.TopEnd).size(32.dp),
+                                    ) {
+                                        Icon(
+                                            if (t.hideContent) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                            contentDescription = if (t.hideContent) "Show content" else "Hide content",
+                                            modifier = Modifier.size(20.dp),
+                                            tint = if (!t.hideContent && img != null) androidx.compose.ui.graphics.Color.White else cs.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         }
-                        Spacer(Modifier.height(18.dp))
-                        Text(if (t.url.isBlank()) "New tab" else hostOf(t.url), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = cs.onSurfaceVariant)
-                        if (t.incognito) Text("Incognito", fontSize = 11.sp, color = cs.primary)
-                        Spacer(Modifier.height(22.dp))
                     }
                 }
             }

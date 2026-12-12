@@ -208,6 +208,23 @@ private fun setupLongPress(wv: WebView, tab: Tab) {
     }
 }
 
+/** Takes a small picture of the page the person is looking at, for the tab list. */
+fun captureThumb(tab: Tab) {
+    if (tab.incognito || tab.url.isBlank()) return
+    val w = tab.webView ?: return
+    if (w.width <= 0 || w.height <= 0) return
+    try {
+        val s = 360f / w.width
+        val bmp = Bitmap.createBitmap(360, (w.height * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        c.drawColor(android.graphics.Color.WHITE)
+        c.scale(s, s)
+        w.draw(c)
+        tab.thumb = bmp
+    } catch (e: Throwable) {
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 fun createWebView(a: Activity, tab: Tab): WebView {
     computeUas(a)
@@ -236,6 +253,15 @@ fun createWebView(a: Activity, tab: Tab): WebView {
     s.allowContentAccess = false
     s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
     s.setGeolocationEnabled(true)
+    // Google refuses sign-in inside an app web view. It looks at the "X-Requested-With" header (the app name), so send none.
+    try {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet())
+        }
+    } catch (e: Throwable) {
+    }
+    // Lets the phone's password service (Google) offer to fill and save logins on web pages.
+    wv.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_YES
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(wv, Prefs.s.thirdPartyCookies)
     wv.setBackgroundColor(android.graphics.Color.WHITE)

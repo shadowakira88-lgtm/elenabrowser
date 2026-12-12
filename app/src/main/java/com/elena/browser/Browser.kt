@@ -24,6 +24,8 @@ class Tab(val id: Int, val incognito: Boolean) {
     var canBack by mutableStateOf(false)
     var canForward by mutableStateOf(false)
     var favicon by mutableStateOf<Bitmap?>(null)
+    var thumb by mutableStateOf<Bitmap?>(null)
+    var hideContent by mutableStateOf(incognito)
     var desktop by mutableStateOf(Prefs.s.desktopDefault)
     val media = mutableStateListOf<MediaItem>()
     var opener: Tab? = null
