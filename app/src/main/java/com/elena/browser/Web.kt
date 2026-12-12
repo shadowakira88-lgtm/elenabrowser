@@ -266,6 +266,7 @@ fun createWebView(a: Activity, tab: Tab): WebView {
     CookieManager.getInstance().setAcceptThirdPartyCookies(wv, Prefs.s.thirdPartyCookies)
     wv.setBackgroundColor(android.graphics.Color.WHITE)
     wv.addJavascriptInterface(ScanBridge(tab), "ElenaBridge")
+    wv.addJavascriptInterface(TranslateBridge(wv), "ShadowTr")
     wv.setDownloadListener { url, ua, cd, mime, _ -> Browser.onWebDownload(tab, url, ua, cd, mime) }
     wv.webViewClient = ElenaClient(a, tab)
     wv.webChromeClient = ElenaChrome(a, tab)
@@ -282,17 +283,7 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
         val u = request.url
         val scheme = u.scheme ?: return false
         when (scheme) {
-            "http", "https" -> {
-                val lang = tab.translateLang
-                if (lang != null && request.isForMainFrame && !Browser.isTranslateHost(u.host)) {
-                    // this tab is translating: keep translating the pages it opens (other tabs are not touched)
-                    tab.translatedFrom = u.toString()
-                    view.loadUrl(Browser.translatedUrl(u.toString(), lang))
-                    return true
-                }
-                return false
-            }
-            "about", "data", "blob", "javascript" -> return false
+            "http", "https", "about", "data", "blob", "javascript" -> return false
             "magnet" -> {
                 Browser.confirmTorrent(u.toString())
                 return true
@@ -341,6 +332,7 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
         val t = view.title ?: ""
         if (t.isNotBlank()) tab.title = t
         if (!tab.incognito && url.startsWith("http")) Store.addHistory(t, url)
+        tab.translateLang?.let { TranslateBridge.start(view, it) }
         if (Prefs.s.downloaderOn) view.evaluateJavascript(SCAN_JS, null)
         if (Prefs.s.blockAds) {
             view.evaluateJavascript(AdBlock.CLEAN_JS, null)
