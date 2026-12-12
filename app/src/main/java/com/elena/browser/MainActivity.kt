@@ -93,6 +93,28 @@ class MainActivity : ComponentActivity() {
         permLauncher.launch(perms)
     }
 
+    private var voiceCb: ((String) -> Unit)? = null
+    private val voiceLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val cb = voiceCb
+        voiceCb = null
+        val q = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (r.resultCode == RESULT_OK && !q.isNullOrBlank()) cb?.invoke(q)
+    }
+
+    /** Speak a search. Uses the phone's own speech recogniser. */
+    fun voiceSearch(cb: (String) -> Unit) {
+        voiceCb = cb
+        try {
+            voiceLauncher.launch(
+                Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM),
+            )
+        } catch (e: Exception) {
+            voiceCb = null
+            toast("Voice search is not available on this phone")
+        }
+    }
+
     fun pickTorrent() {
         torrentPicker.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
     }

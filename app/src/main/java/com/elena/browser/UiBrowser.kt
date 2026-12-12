@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -644,14 +646,22 @@ fun HomePage(tab: Tab) {
                 color = cs.onSurfaceVariant, fontSize = 13.sp,
             )
             Spacer(Modifier.height(20.dp))
+            val homeAct = LocalContext.current as MainActivity
             Surface(
-                shape = RoundedCornerShape(28.dp), color = cs.surfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(52.dp).clickable { Browser.focusOmni = true },
+                shape = RoundedCornerShape(30.dp), color = cs.surfaceVariant,
+                border = BorderStroke(1.dp, cs.outline),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(56.dp).clickable { Browser.focusOmni = true },
             ) {
-                Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Search, contentDescription = null, tint = cs.onSurfaceVariant)
                     Spacer(Modifier.width(12.dp))
-                    Text("Search or type web address", color = cs.onSurfaceVariant)
+                    Text("Search or type web address", color = cs.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1)
+                    IconButton(onClick = { homeAct.voiceSearch { q -> Browser.go(tab, q) } }) {
+                        Icon(Icons.Filled.Mic, contentDescription = "Voice search", tint = cs.primary)
+                    }
+                    IconButton(onClick = { Browser.go(tab, "https://lens.google.com/") }) {
+                        Icon(Icons.Filled.PhotoCamera, contentDescription = "Search with Google Lens", tint = cs.primary)
+                    }
                 }
             }
             Spacer(Modifier.height(20.dp))

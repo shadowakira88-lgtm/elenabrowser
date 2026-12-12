@@ -253,12 +253,13 @@ object Browser {
     }
 
     fun restoreTabs() {
-        val (urls, idx) = Prefs.loadTabs()
-        if (urls.isEmpty()) {
-            newTab()
-        } else {
+        val (urls, _) = Prefs.loadTabs()
+        // The home page is always the first tab. Pages from last time follow it, as the last tabs.
+        newTab()
+        if (urls.any { it.isNotBlank() }) {
             val dir = stateDir()
             urls.forEachIndexed { i, it ->
+                if (it.isBlank()) return@forEachIndexed
                 val t = Tab(nextId++, false)
                 t.pendingUrl = it.ifBlank { null }
                 t.url = it
@@ -271,7 +272,7 @@ object Browser {
                 }
                 tabs.add(t)
             }
-            cur = idx.coerceIn(0, tabs.size - 1)
+            cur = 0
         }
     }
 
