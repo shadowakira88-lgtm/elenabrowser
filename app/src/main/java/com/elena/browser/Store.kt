@@ -13,11 +13,26 @@ object Store {
     private lateinit var dir: File
     val bookmarks = MutableStateFlow<List<Page>>(emptyList())
     val history = MutableStateFlow<List<Page>>(emptyList())
+    val shortcuts = MutableStateFlow<List<Page>>(emptyList())
+
+    private val defaultShortcuts = listOf(
+        Page("Google", "https://www.google.com"), Page("YouTube", "https://m.youtube.com"),
+        Page("Instagram", "https://www.instagram.com"), Page("TikTok", "https://www.tiktok.com"),
+        Page("Facebook", "https://m.facebook.com"), Page("X", "https://x.com"),
+        Page("Wikipedia", "https://www.wikipedia.org"), Page("Reddit", "https://www.reddit.com"),
+    )
+
+    @Synchronized
+    fun setShortcuts(l: List<Page>) {
+        shortcuts.value = l
+        write("shortcuts.json", l)
+    }
 
     fun init(c: Context) {
         dir = c.filesDir
         bookmarks.value = read("bookmarks.json")
         history.value = read("history.json")
+        shortcuts.value = if (File(dir, "shortcuts.json").exists()) read("shortcuts.json") else defaultShortcuts
     }
 
     private fun read(name: String): List<Page> = try {

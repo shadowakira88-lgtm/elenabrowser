@@ -535,18 +535,49 @@ fun DownloadFab(tab: Tab, modifier: Modifier) {
 private data class Tile(val name: String, val url: String)
 
 @Composable
+private fun ShortcutDialog(cur: Page?, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var name by remember { mutableStateOf(cur?.title ?: "") }
+    var url by remember { mutableStateOf(cur?.url ?: "https://") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (cur == null) "Add shortcut" else "Edit shortcut") },
+        text = {
+            Column {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = url, onValueChange = { url = it }, label = { Text("Website address") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                var u = url.trim()
+                if (u.isNotBlank() && !u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
+                if (u.length > 8) onSave(name.trim().ifBlank { hostOf(u).removePrefix("www.") }, u)
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
 fun HomePage(tab: Tab) {
     val cs = MaterialTheme.colorScheme
-    val bms by Store.bookmarks.collectAsState()
+    val shortcuts by Store.shortcuts.collectAsState()
     val upd by Updater.state.collectAsState()
-    val tiles = remember(bms) {
-        val base = listOf(
-            Tile("Google", "https://www.google.com"), Tile("YouTube", "https://m.youtube.com"),
-            Tile("Instagram", "https://www.instagram.com"), Tile("TikTok", "https://www.tiktok.com"),
-            Tile("Facebook", "https://m.facebook.com"), Tile("X", "https://x.com"),
-            Tile("Wikipedia", "https://www.wikipedia.org"), Tile("Reddit", "https://www.reddit.com"),
-        )
-        base + bms.take(8).map { Tile(it.title.ifBlank { hostOf(it.url) }, it.url) }
+    var editing by remember { mutableStateOf<Int?>(null) } // index in the list, or -1 to add
+    var menuFor by remember { mutableStateOf<Int?>(null) }
+    val tiles = remember(shortcuts) { shortcuts.mapIndexed { i, p -> i to Tile(p.title, p.url) } + (-1 to Tile("Add", "")) }
+    editing?.let { i ->
+        val cur = if (i >= 0) Store.shortcuts.value.getOrNull(i) else null
+        ShortcutDialog(cur, onDismiss = { editing = null }) { name, url ->
+            val l = Store.shortcuts.value
+            Store.setShortcuts(if (cur != null) l.mapIndexed { k, p -> if (k == i) Page(name, url) else p } else l + Page(name, url))
+            editing = null
+        }
     }
     LazyColumn(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         item {
@@ -579,16 +610,41 @@ fun HomePage(tab: Tab) {
         }
         items(tiles.chunked(4)) { row ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                row.forEach { t ->
-                    Column(
-                        Modifier.width(78.dp).clip(RoundedCornerShape(12.dp)).clickable { Browser.go(tab, t.url) }.padding(4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(Modifier.size(52.dp).clip(CircleShape).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
-                            Text(t.name.take(1).uppercase(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = cs.onPrimaryContainer)
+                row.forEach { (idx, t) ->
+                    Box {
+                        Column(
+                            Modifier.width(78.dp).clip(RoundedCornerShape(12.dp)).combinedClickable(
+                                onClick = { if (idx < 0) editing = -1 else Browser.go(tab, t.url) },
+                                onLongClick = { if (idx >= 0) menuFor = idx },
+                            ).padding(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(Modifier.size(52.dp).clip(CircleShape).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
+                                if (idx < 0) {
+                                    Icon(Icons.Filled.Add, contentDescription = "Add shortcut", tint = cs.onPrimaryContainer)
+                                } else {
+                                    val letter: @Composable () -> Unit = {
+                                        Text(t.name.take(1).uppercase(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = cs.onPrimaryContainer)
+                                    }
+                                    coil.compose.SubcomposeAsyncImage(
+                                        model = "https://www.google.com/s2/favicons?domain=${hostOf(t.url)}&sz=128",
+                                        contentDescription = t.name,
+                                        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)),
+                                        loading = { letter() },
+                                        error = { letter() },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                        DropdownMenu(expanded = menuFor == idx && idx >= 0, onDismissRequest = { menuFor = null }) {
+                            DropdownMenuItem(text = { Text("Edit") }, onClick = { editing = idx; menuFor = null })
+                            DropdownMenuItem(text = { Text("Remove") }, onClick = {
+                                Store.setShortcuts(Store.shortcuts.value.filterIndexed { i, _ -> i != idx })
+                                menuFor = null
+                            })
+                        }
                     }
                 }
                 repeat(4 - row.size) { Spacer(Modifier.width(78.dp)) }
