@@ -225,6 +225,12 @@ fun BrowserScreen() {
     var focused by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf(TextFieldValue("")) }
     val cs = MaterialTheme.colorScheme
+    val focusMgr = LocalFocusManager.current
+    // Back closes the address suggestions first (stays on the page), instead of going back or closing the app.
+    BackHandler(enabled = focused) {
+        focused = false
+        focusMgr.clearFocus()
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(tab, focused, { focused = it }, text) { text = it }

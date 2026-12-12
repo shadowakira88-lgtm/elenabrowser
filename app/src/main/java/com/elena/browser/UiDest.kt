@@ -287,7 +287,7 @@ fun DlAskDialog(a: DlAsk, onClose: () -> Unit) {
                             Column(Modifier.fillMaxWidth()) {
                                 Text("Download on ${p.name}")
                                 Text(
-                                    (last?.peerDir ?: "Choose a folder") + "  -  this phone does not download it",
+                                    (last?.peerDir ?: "Choose a folder") + (if (a.streamy) "  -  this phone downloads it, then sends it there" else "  -  this phone does not download it"),
                                     fontSize = 11.sp, color = cs.onSurfaceVariant, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 )
                             }

@@ -139,7 +139,7 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
                 Text("Download from this page", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(hostOf(tab.url), fontSize = 12.sp, color = cs.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
-                Card(
+                if (!Prefs.s.askWhere) Card(
                     modifier = Modifier.fillMaxWidth().clickable { pick = true },
                     colors = CardDefaults.cardColors(containerColor = cs.surfaceContainer),
                 ) {
@@ -182,8 +182,10 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
                             )
                         }
                         IconButton(onClick = {
-                            Browser.grabMedia(tab, m, dest)
-                            toast("Added to Downloads")
+                            Browser.askDest(tab.title.ifBlank { hostOf(m.url) }, m.kind == "stream") { d ->
+                                Browser.grabMedia(tab, m, d)
+                                toast("Added to Downloads")
+                            }
                         }) { Icon(Icons.Filled.Download, contentDescription = "Download") }
                     }
                 }
@@ -204,8 +206,10 @@ fun GrabSheet(tab: Tab, onClose: () -> Unit) {
                         enabled = sel.isNotEmpty(),
                         onClick = {
                             val chosen = images.filter { it.url in sel }
-                            chosen.forEach { Browser.grabMedia(tab, it, dest) }
-                            toast("${chosen.size} image(s) added to Downloads")
+                            Browser.askDest("${chosen.size} image(s)") { d ->
+                                chosen.forEach { Browser.grabMedia(tab, it, d) }
+                                toast("${chosen.size} image(s) added to Downloads")
+                            }
                             sel.clear()
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -282,8 +286,11 @@ private fun PageVideoCard(tab: Tab, dest: Dest, onClose: () -> Unit) {
     LaunchedEffect(tab.url) { if (known) load() }
 
     fun start(title: String, thumb: String?) {
-        Browser.grabPage(tab, title, thumb, fmt, dest, if (fmt == "audio" && subs.isEmpty()) "" else subs.joinToString(","), alang)
-        toast("Added to Downloads")
+        val sb = if (fmt == "audio" && subs.isEmpty()) "" else subs.joinToString(",")
+        Browser.askDest(title, true) { d ->
+            Browser.grabPage(tab, title, thumb, fmt, d, sb, alang)
+            toast("Added to Downloads")
+        }
         onClose()
     }
 

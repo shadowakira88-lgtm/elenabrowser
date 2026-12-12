@@ -68,8 +68,8 @@ object Browser {
     var lastPeerDest: Dest? = null
 
     /** Asks where a direct download goes (when the setting is on), then calls [go] with the chosen place. */
-    fun askDest(name: String, go: (Dest) -> Unit) {
-        if (!Prefs.s.askWhere) go(Prefs.s.dest) else dlAsk = DlAsk(name, go)
+    fun askDest(name: String, streamy: Boolean = false, go: (Dest) -> Unit) {
+        if (!Prefs.s.askWhere) go(Prefs.s.dest) else dlAsk = DlAsk(name, go, streamy)
     }
     var ctxHit by mutableStateOf<CtxHit?>(null)
     var act: MainActivity? = null
@@ -274,8 +274,10 @@ object Browser {
     /** Like [grabMedia] but asks where to download first, for plain files. Streams always download here (yt-dlp). */
     fun grabMediaAsk(tab: Tab, m: MediaItem) {
         if (m.kind == "stream") {
-            grabMedia(tab, m, Prefs.s.dest)
-            toast("Added to Downloads")
+            askDest(tab.title.ifBlank { hostOf(m.url) }, true) { d ->
+                grabMedia(tab, m, d)
+                toast("Added to Downloads")
+            }
         } else {
             val n = android.webkit.URLUtil.guessFileName(m.url, null, null).let { if (it.endsWith(".bin") || it.startsWith("downloadfile")) tab.title.ifBlank { hostOf(m.url) } else it }
             askDest(n) { d ->
@@ -294,12 +296,14 @@ object Browser {
     fun grabLink(tab: Tab, url: String, asPage: Boolean, fmt: String = "best") {
         checkStorage()
         if (asPage) {
-            Downloads.enqueueYt(url, hostOf(url), null, fmt, Prefs.s.dest, mapOf("Cookie-Page" to url, "Referer" to tab.url))
-            toast("Added to Downloads")
+            askDest(hostOf(url), true) { d ->
+                Downloads.enqueueYt(url, hostOf(url), null, fmt, d, mapOf("Cookie-Page" to url, "Referer" to tab.url))
+                toast("Added to Downloads")
+            }
         } else {
             grabMediaAsk(tab, MediaItem(url, "file"))
         }
     }
 }
 
-class DlAsk(val name: String, val go: (Dest) -> Unit)
+class DlAsk(val name: String, val go: (Dest) -> Unit, val streamy: Boolean = false)
