@@ -520,7 +520,31 @@ object RemoteJob {
                     }
                     return@withContext 0
                 }
-                "failed" -> throw Permanent(j.optString("err").ifEmpty { "Download failed on ${p.name}" })
+                "failed" -> {
+                    val err = j.optString("err").ifEmpty { "Download failed on ${p.name}" }
+                    val low = err.lowercase()
+                    val refused = "403" in low || "refused" in low || "login" in low || "expired" in low
+                    val cur2 = Downloads.get(id)
+                    if (refused && cur2 != null && cur2.fb < 2) {
+                        try { PeerClient.dlOp(p, "dl-cancel", rid) } catch (e: Exception) { }
+                        val page = cur2.headers["Referer"]
+                        val canYt = cur2.kind == Kind.HTTP && cur2.fb == 0 && !page.isNullOrBlank() &&
+                            try { PeerClient.features(p).optInt("yt", 0) == 1 } catch (e: Exception) { false }
+                        if (canYt) {
+                            // The link only works for the phone that opened the page. Let the other device find the video on the page itself.
+                            Downloads.update(id) {
+                                copy(kind = Kind.YT, url = page!!, headers = headers + ("Cookie-Page" to page), fmt = "best", fb = 1, rid = "",
+                                    st = St.RUNNING, err = null, note = "The link was refused on ${p.name}, it now reads the page itself", done = 0, total = 0, progress = 0f)
+                            }
+                            return@withContext 3
+                        }
+                        Downloads.update(id) {
+                            copy(remote = false, fb = 2, rid = "", note = "${p.name} was refused by the site, trying on this phone", err = null)
+                        }
+                        return@withContext 2
+                    }
+                    throw Permanent(err)
+                }
                 "paused" -> {
                     // paused on the other phone (by hand): show it, resume with the button
                     Downloads.update(id) { copy(st = St.PAUSED, speed = 0, eta = -1, note = "Paused on ${p.name}", done = done, total = total, progress = if (total > 0) done.toFloat() / total else 0f) }

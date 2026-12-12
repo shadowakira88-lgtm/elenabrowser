@@ -39,6 +39,8 @@ data class DlItem(
     /** True when the paired phone downloads the file itself (Shadow Explorer), [rid] is its id there. */
     val remote: Boolean = false,
     val rid: String = "",
+    /** How far the "paired phone was refused" ladder went: 0 none, 1 retried as a video page there, 2 gave up and downloads here. */
+    val fb: Int = 0,
     val staged: List<String> = emptyList(),
     val sent: Int = 0,
     val sentBytes: Long = 0,
@@ -55,7 +57,7 @@ data class DlItem(
             .put("thumb", thumb ?: JSONObject.NULL).put("st", st.name).put("done", done).put("total", total)
             .put("err", err ?: JSONObject.NULL).put("dest", dest.toJson()).put("headers", h)
             .put("fileName", fileName ?: JSONObject.NULL).put("etag", etag ?: JSONObject.NULL)
-            .put("fmt", fmt).put("subs", subs).put("alang", alang).put("fetched", fetched).put("remote", remote).put("rid", rid).put("staged", JSONArray(staged)).put("sent", sent)
+            .put("fmt", fmt).put("subs", subs).put("alang", alang).put("fetched", fetched).put("remote", remote).put("rid", rid).put("fb", fb).put("staged", JSONArray(staged)).put("sent", sent)
             .put("sentBytes", sentBytes).put("outs", JSONArray(outs)).put("created", created)
     }
 
@@ -88,6 +90,7 @@ data class DlItem(
                 fetched = o.optBoolean("fetched"),
                 remote = o.optBoolean("remote"),
                 rid = o.optString("rid", ""),
+                fb = o.optInt("fb"),
                 staged = o.optJSONArray("staged").strings(),
                 sent = o.optInt("sent"),
                 sentBytes = o.optLong("sentBytes"),
