@@ -58,6 +58,11 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -132,7 +137,10 @@ fun Root() {
                 t?.webView?.clearMatches()
             }
             Browser.screen != Screen.BROWSER -> Browser.screen = Screen.BROWSER
-            t != null && t.url.isNotBlank() && t.webView?.canGoBack() == true -> t.webView?.goBack()
+            t != null && t.url.isNotBlank() && t.webView?.canGoBack() == true -> {
+                t.webView?.goBack()
+                t.showForward = true
+            }
             t != null && t.opener != null -> Browser.closeTab(t)
             else -> act.moveTaskToBack(true)
         }
@@ -241,7 +249,8 @@ fun BrowserScreen() {
             Spacer(Modifier.height(2.dp))
         }
         if (Browser.findOpen) FindBar(tab)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        var area by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+        Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { area = it }) {
             if (focused) {
                 Suggestions(tab, text.text) {
                     focused = false
@@ -253,7 +262,17 @@ fun BrowserScreen() {
                 WebHost(tab)
             }
             if (!focused && Prefs.s.downloaderOn && tab.url.isNotBlank()) {
-                DownloadFab(tab, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+                DownloadFab(tab, Modifier.align(Alignment.BottomEnd).padding(16.dp).dragFab("dl", area, true))
+            }
+            if (!focused && tab.showForward && tab.canForward && tab.url.isNotBlank()) {
+                SmallFloatingActionButton(
+                    onClick = { tab.webView?.goForward(); tab.showForward = false },
+                    modifier = Modifier.align(Alignment.BottomStart).padding(16.dp).dragFab("fwd", area, false),
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Go forward to the page you just left")
+                }
             }
         }
         if (Browser.grabOpen) GrabSheet(tab) { Browser.grabOpen = false }
@@ -523,6 +542,27 @@ private fun SuggestRow(title: String, sub: String, search: Boolean, onClick: () 
             if (!search) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** Lets a floating button be dragged anywhere inside [area]; the spot is remembered. */
+@Composable
+fun Modifier.dragFab(key: String, area: androidx.compose.ui.unit.IntSize, endAnchored: Boolean): Modifier {
+    val s = with(androidx.compose.ui.platform.LocalDensity.current) { 88.dp.toPx() }
+    var off by remember(key) { mutableStateOf(Prefs.fabPos(key)) }
+    fun clamp(o: androidx.compose.ui.geometry.Offset): androidx.compose.ui.geometry.Offset {
+        val w = (area.width - s).coerceAtLeast(0f)
+        val h = (area.height - s).coerceAtLeast(0f)
+        val x = if (endAnchored) o.x.coerceIn(-w, 0f) else o.x.coerceIn(0f, w)
+        return androidx.compose.ui.geometry.Offset(x, o.y.coerceIn(-h, 0f))
+    }
+    return this
+        .offset { clamp(off).let { androidx.compose.ui.unit.IntOffset(it.x.toInt(), it.y.toInt()) } }
+        .pointerInput(key, area) {
+            detectDragGestures(onDragEnd = { Prefs.saveFabPos(key, clamp(off)) }) { change, drag ->
+                change.consume()
+                off = clamp(off + drag)
+            }
+        }
 }
 
 @Composable

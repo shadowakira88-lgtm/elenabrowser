@@ -115,6 +115,13 @@ object Prefs {
             .apply()
     }
 
+    fun fabPos(key: String): androidx.compose.ui.geometry.Offset =
+        androidx.compose.ui.geometry.Offset(sp.getFloat("fab_${key}_x", 0f), sp.getFloat("fab_${key}_y", 0f))
+
+    fun saveFabPos(key: String, o: androidx.compose.ui.geometry.Offset) {
+        sp.edit().putFloat("fab_${key}_x", o.x).putFloat("fab_${key}_y", o.y).apply()
+    }
+
     fun saveTabs(urls: List<String>, current: Int) {
         sp.edit().putString("tabs", JSONArray(urls).toString()).putInt("tab_cur", current).apply()
     }

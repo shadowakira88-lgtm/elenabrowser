@@ -32,6 +32,12 @@ class Tab(val id: Int, val incognito: Boolean) {
     var pendingUrl: String? = null
     var lastStarted: String = ""
 
+    /** Saved web view state (back/forward list) from the last run, used once when the web view is created. */
+    var state: ByteArray? = null
+
+    /** True right after the person went Back, so a "Forward" button can bring them back. */
+    var showForward by mutableStateOf(false)
+
     fun addMedia(items: List<MediaItem>) {
         for (m in items) {
             if (media.size >= 400) break
@@ -43,6 +49,7 @@ class Tab(val id: Int, val incognito: Boolean) {
         val w = webView ?: return
         canBack = w.canGoBack()
         canForward = w.canGoForward()
+        if (!canForward) showForward = false
     }
 
     fun displayTitle(): String = title.ifBlank { if (url.isBlank()) "New tab" else hostOf(url) }
@@ -96,7 +103,12 @@ object Browser {
         tab.webView = wv
         val u = tab.pendingUrl
         tab.pendingUrl = null
-        if (!u.isNullOrBlank()) {
+        val st = tab.state
+        tab.state = null
+        if (st != null && restoreWebState(wv, st)) {
+            if (!u.isNullOrBlank()) tab.url = u
+            tab.refreshNav()
+        } else if (!u.isNullOrBlank()) {
             tab.url = u
             wv.loadUrl(u)
         }
@@ -138,7 +150,53 @@ object Browser {
             tab.media.clear()
             tab.canBack = false
             tab.canForward = false
+            tab.state = null
         }
+    }
+
+    private fun restoreWebState(wv: WebView, bytes: ByteArray): Boolean = try {
+        val p = android.os.Parcel.obtain()
+        try {
+            p.unmarshall(bytes, 0, bytes.size)
+            p.setDataPosition(0)
+            val b = p.readBundle(Browser::class.java.classLoader)
+            b != null && wv.restoreState(b) != null
+        } finally {
+            p.recycle()
+        }
+    } catch (e: Throwable) {
+        false
+    }
+
+    private fun webStateOf(w: WebView): ByteArray? = try {
+        val b = android.os.Bundle()
+        w.saveState(b)
+        val p = android.os.Parcel.obtain()
+        try {
+            p.writeBundle(b)
+            p.marshall()
+        } finally {
+            p.recycle()
+        }
+    } catch (e: Throwable) {
+        null
+    }
+
+    private val stateLock = Any()
+
+    private fun stateDir(): java.io.File? = act?.filesDir?.let { java.io.File(it, "tabstate") }
+
+    private fun writeStates(dir: java.io.File, blobs: List<ByteArray?>) {
+        Thread {
+            synchronized(stateLock) {
+                try {
+                    dir.mkdirs()
+                    dir.listFiles()?.forEach { it.delete() }
+                    blobs.forEachIndexed { i, b -> if (b != null && b.isNotEmpty()) java.io.File(dir, "$i.bin").writeBytes(b) }
+                } catch (e: Throwable) {
+                }
+            }
+        }.start()
     }
 
     private fun destroyWeb(tab: Tab) {
@@ -189,6 +247,9 @@ object Browser {
         val curTab = current()
         val idx = if (curTab != null) normal.indexOf(curTab).coerceAtLeast(0) else 0
         Prefs.saveTabs(urls, idx)
+        val dir = stateDir() ?: return
+        val blobs = normal.map { t -> t.webView?.let { webStateOf(it) } ?: t.state }
+        writeStates(dir, blobs)
     }
 
     fun restoreTabs() {
@@ -196,10 +257,18 @@ object Browser {
         if (urls.isEmpty()) {
             newTab()
         } else {
-            urls.forEach {
+            val dir = stateDir()
+            urls.forEachIndexed { i, it ->
                 val t = Tab(nextId++, false)
                 t.pendingUrl = it.ifBlank { null }
                 t.url = it
+                if (it.isNotBlank() && dir != null) {
+                    try {
+                        val f = java.io.File(dir, "$i.bin")
+                        if (f.exists()) t.state = f.readBytes()
+                    } catch (e: Throwable) {
+                    }
+                }
                 tabs.add(t)
             }
             cur = idx.coerceIn(0, tabs.size - 1)
