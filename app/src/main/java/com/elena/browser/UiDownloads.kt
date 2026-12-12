@@ -172,7 +172,13 @@ private fun DownloadRow(d: DlItem) {
     val cs = MaterialTheme.colorScheme
     var more by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
+    val canOpen = d.st == St.DONE && !d.dest.isPeer && d.outs.isNotEmpty()
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (canOpen) Modifier.clickable { openSaved(ctx, d.outs[0]) } else Modifier)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
         Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(cs.surfaceVariant), contentAlignment = Alignment.Center) {
             if (d.thumb != null) {
                 AsyncImage(model = d.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

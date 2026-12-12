@@ -315,7 +315,7 @@ object YtCore {
                 "This needs you to be signed in. Log in to the site in this browser, keep 'Use my login' ON in Settings, then retry."
             "video unavailable" in m || "not available" in m || "has been removed" in m || "no video formats" in m ||
                 "requested format is not available" in m || "is not a valid url" in m || "geo" in m && "restrict" in m -> short
-            "unable to extract" in m || "unable to download webpage" in m && "http error 4" in m ->
+            "unable to download webpage" in m && "http error 4" in m ->
                 "$short (the site may have changed - try Settings > Downloader > Update engine)"
             else -> null
         }

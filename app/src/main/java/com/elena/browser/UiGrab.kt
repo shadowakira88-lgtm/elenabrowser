@@ -123,7 +123,39 @@ private fun frameOf(url: String, referer: String): android.graphics.Bitmap? {
             android.webkit.CookieManager.getInstance().getCookie(url)?.let { h["Cookie"] = it }
         } catch (e: Exception) {
         }
-        r.setDataSource(url, h)
+        var ok = try {
+            r.setDataSource(url, h)
+            true
+        } catch (e: Throwable) {
+            false
+        }
+        if (!ok) {
+            // Reading straight from the web failed: fetch the first part of the file and read the picture from that.
+            val tmp = java.io.File(App.instance.cacheDir, "thumb_" + Integer.toHexString(url.hashCode()) + ".bin")
+            try {
+                val b = Request.Builder().url(url).header("Range", "bytes=0-2097151")
+                for ((k, v) in h) b.header(k, v)
+                Engine.http.newCall(b.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return null
+                    var left = 2_097_152L
+                    tmp.outputStream().use { out ->
+                        resp.body?.byteStream()?.use { inp ->
+                            val buf = ByteArray(65536)
+                            while (left > 0) {
+                                val n = inp.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                left -= n
+                            }
+                        }
+                    }
+                }
+                r.setDataSource(tmp.path)
+                ok = true
+            } finally {
+                tmp.delete()
+            }
+        }
         val f = r.getFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: r.getFrameAtTime(0)
         f?.let { android.graphics.Bitmap.createScaledBitmap(it, 192, (192f * it.height / it.width.coerceAtLeast(1)).toInt().coerceAtLeast(1), true) }
     } catch (e: Throwable) {
