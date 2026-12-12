@@ -36,6 +36,9 @@ data class DlItem(
     val alang: String = "",
     /** True once the data is complete on this phone (in the work folder) and only has to be delivered. */
     val fetched: Boolean = false,
+    /** True when the paired phone downloads the file itself (Shadow Explorer), [rid] is its id there. */
+    val remote: Boolean = false,
+    val rid: String = "",
     val staged: List<String> = emptyList(),
     val sent: Int = 0,
     val sentBytes: Long = 0,
@@ -52,7 +55,7 @@ data class DlItem(
             .put("thumb", thumb ?: JSONObject.NULL).put("st", st.name).put("done", done).put("total", total)
             .put("err", err ?: JSONObject.NULL).put("dest", dest.toJson()).put("headers", h)
             .put("fileName", fileName ?: JSONObject.NULL).put("etag", etag ?: JSONObject.NULL)
-            .put("fmt", fmt).put("subs", subs).put("alang", alang).put("fetched", fetched).put("staged", JSONArray(staged)).put("sent", sent)
+            .put("fmt", fmt).put("subs", subs).put("alang", alang).put("fetched", fetched).put("remote", remote).put("rid", rid).put("staged", JSONArray(staged)).put("sent", sent)
             .put("sentBytes", sentBytes).put("outs", JSONArray(outs)).put("created", created)
     }
 
@@ -83,6 +86,8 @@ data class DlItem(
                 subs = o.optString("subs", ""),
                 alang = o.optString("alang", ""),
                 fetched = o.optBoolean("fetched"),
+                remote = o.optBoolean("remote"),
+                rid = o.optString("rid", ""),
                 staged = o.optJSONArray("staged").strings(),
                 sent = o.optInt("sent"),
                 sentBytes = o.optLong("sentBytes"),
@@ -189,7 +194,7 @@ object Downloads {
     ): String {
         val id = newId()
         val t = title?.takeIf { it.isNotBlank() } ?: fileName ?: hostOf(url)
-        add(DlItem(id = id, kind = Kind.HTTP, url = url, title = t, thumb = thumb, dest = dest, headers = headers, fileName = fileName))
+        add(DlItem(id = id, kind = Kind.HTTP, url = url, title = t, thumb = thumb, dest = dest, headers = headers, fileName = fileName, remote = dest.isPeer))
         Engine.kick()
         return id
     }

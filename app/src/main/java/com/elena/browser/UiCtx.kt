@@ -75,8 +75,7 @@ fun CtxMenu(h: CtxHit, onClose: () -> Unit) {
             if (on && isPlayer) {
                 if (direct) {
                     Item(if (h.vkind == "audio") Icons.Filled.MusicNote else Icons.Filled.Videocam, if (h.vkind == "audio") "Download audio" else "Download video") {
-                        Browser.grabMedia(tab, MediaItem(h.video, if (isStreamUrl(h.video)) "stream" else h.vkind, h.poster.ifEmpty { null }), Prefs.s.dest)
-                        toast("Added to Downloads")
+                        Browser.grabMediaAsk(tab, MediaItem(h.video, if (isStreamUrl(h.video)) "stream" else h.vkind, h.poster.ifEmpty { null }))
                         onClose()
                     }
                 }
@@ -107,8 +106,7 @@ fun CtxMenu(h: CtxHit, onClose: () -> Unit) {
             }
             if (on && h.img.startsWith("http")) {
                 Item(Icons.Filled.Image, "Download image") {
-                    Browser.grabMedia(tab, MediaItem(h.img, "image"), Prefs.s.dest)
-                    toast("Added to Downloads")
+                    Browser.grabMediaAsk(tab, MediaItem(h.img, "image"))
                     onClose()
                 }
             }

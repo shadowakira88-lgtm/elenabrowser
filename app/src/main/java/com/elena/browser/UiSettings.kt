@@ -212,6 +212,7 @@ fun SettingsScreen() {
                 SwitchRow("JavaScript", "Turn off only if a page misbehaves. Applies to new tabs.", s.js) { v -> Prefs.update { it.copy(js = v) } }
                 SwitchRow("Block pop-ups", "Applies to new tabs.", s.blockPopups) { v -> Prefs.update { it.copy(blockPopups = v) } }
                 SwitchRow("Block ads and trackers", "Stops known ad networks from loading. Applies to new pages.", s.blockAds) { v -> Prefs.update { it.copy(blockAds = v) } }
+                SwitchRow("Ask where to download", "Each time you download a file, choose this phone or a paired phone that downloads it for you.", s.askWhere) { v -> Prefs.update { it.copy(askWhere = v) } }
                 SwitchRow("Stop pages opening other apps", "A tap on a page can only open a new tab, never jump to another app or store.", s.blockAppJumps) { v -> Prefs.update { it.copy(blockAppJumps = v) } }
                 SwitchRow("Third-party cookies", "Applies to new tabs.", s.thirdPartyCookies) { v -> Prefs.update { it.copy(thirdPartyCookies = v) } }
                 ClickRow("Clear browsing data", "History, cookies and cache") { clearDialog = true }

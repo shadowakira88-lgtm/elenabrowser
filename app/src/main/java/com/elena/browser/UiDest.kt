@@ -230,3 +230,77 @@ fun DestPicker(initial: Dest, onDismiss: () -> Unit, onPick: (Dest) -> Unit) {
         )
     }
 }
+
+/** "Download here or on a paired phone?" - shown when a direct download starts. */
+@Composable
+fun DlAskDialog(a: DlAsk, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    var peers by remember { mutableStateOf<List<Peer>>(emptyList()) }
+    var peersErr by remember { mutableStateOf<String?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf<Dest?>(null) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            try {
+                peers = Peers.load(ctx)
+            } catch (e: PeerException) {
+                peersErr = e.message
+            }
+        }
+        loaded = true
+    }
+    fun done(d: Dest) {
+        if (d.isPeer) Browser.lastPeerDest = d
+        onClose()
+        a.go(d)
+    }
+    val cur = Prefs.s.dest
+    val local = Dest("local", if (cur.isPeer) "" else cur.localDir, "", "", "")
+    picker?.let { init ->
+        DestPicker(init, { picker = null }) { d -> picker = null; done(d) }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Download to") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(a.name, fontSize = 13.sp, color = cs.onSurfaceVariant, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                OutlinedButton(onClick = { done(local) }, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text("Download here")
+                        Text(local.label().removePrefix("This phone: "), fontSize = 11.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                }
+                if (!loaded) {
+                    CircularProgressIndicator(Modifier.padding(8.dp))
+                } else {
+                    peers.forEach { p ->
+                        val last = Browser.lastPeerDest?.takeIf { it.peerId == p.id } ?: cur.takeIf { it.isPeer && it.peerId == p.id }
+                        OutlinedButton(
+                            onClick = {
+                                if (last != null) done(last) else picker = Dest("peer", "", p.id, p.name, "")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text("Download on ${p.name}")
+                                Text(
+                                    (last?.peerDir ?: "Choose a folder") + "  -  this phone does not download it",
+                                    fontSize = 11.sp, color = cs.onSurfaceVariant, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (last != null) {
+                            TextButton(onClick = { picker = Dest("peer", "", p.id, p.name, last.peerDir) }) { Text("Other folder on ${p.name}", fontSize = 12.sp) }
+                        }
+                    }
+                    if (peers.isEmpty()) Text(peersErr ?: "No paired phones yet. Pair phones in Shadow Explorer to download on another phone.", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
+}

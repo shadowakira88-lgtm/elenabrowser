@@ -99,7 +99,7 @@ fun statusText(d: DlItem): String = when (d.st) {
         d.note, pct(d), if (d.speed > 0) fmtSpeed(d.speed) else null, if (d.eta > 0) fmtEta(d.eta) + " left" else null,
     ).joinToString("  -  ")
     St.PAUSED -> "Paused" + (pct(d)?.let { " at $it" } ?: "") + " - will continue where it stopped"
-    St.DONE -> (if (d.total > 0) fmtSize(d.total) + "  -  " else "") + if (d.dest.isPeer) "Sent to ${d.dest.peerName}" else "Saved"
+    St.DONE -> (if (d.total > 0) fmtSize(d.total) + "  -  " else "") + if (d.dest.isPeer) (if (d.remote) "Downloaded on ${d.dest.peerName}" else "Sent to ${d.dest.peerName}") else "Saved"
     St.FAILED -> "Failed"
 }
 

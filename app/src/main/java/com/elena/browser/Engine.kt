@@ -8,12 +8,13 @@ import android.webkit.MimeTypeMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -33,7 +34,7 @@ class Permanent(msg: String) : Exception(msg)
  * Network problems never fail a download: it waits, retries and continues where it stopped.
  */
 object Engine {
-    private lateinit var app: App
+    lateinit var app: App
     private val jobs = ConcurrentHashMap<String, Job>()
     private val lock = Any()
 
@@ -91,6 +92,7 @@ object Engine {
         if (!it.active) return
         Downloads.update(id) { copy(st = St.PAUSED, speed = 0, eta = -1, note = null) }
         jobs[id]?.cancel()
+        if (it.remote && it.rid.isNotEmpty()) remoteOp(it, "dl-pause")
     }
 
     fun pauseAll() {
@@ -114,6 +116,7 @@ object Engine {
         val it = Downloads.get(id) ?: return
         jobs[id]?.cancel()
         Downloads.remove(id)
+        if (it.remote && it.rid.isNotEmpty() && it.st != St.DONE) remoteOp(it, "dl-cancel")
         appScope.launch(Dispatchers.IO) {
             if (it.kind == Kind.TORRENT) TorrentCore.forget(id)
             Paths.work(id).deleteRecursively()
@@ -123,6 +126,17 @@ object Engine {
 
     fun clearFinished() {
         Downloads.items.value.filter { it.st == St.DONE }.forEach { remove(it.id) }
+    }
+
+    private fun remoteOp(it: DlItem, op: String) {
+        appScope.launch(Dispatchers.IO) {
+            try {
+                val p = Peers.find(app, it.dest.peerId) ?: return@launch
+                PeerClient.dlOp(p, op, it.rid)
+            } catch (e: Exception) {
+                AppLog.e("download", "$op on ${it.dest.peerName} failed", e)
+            }
+        }
     }
 
     // ---- running one download ----
@@ -145,6 +159,17 @@ object Engine {
             }
             Downloads.update(id) { copy(st = if (fetched) St.SENDING else St.RUNNING, err = null, note = null) }
             try {
+                if (it.remote && !it.fetched) {
+                    when (RemoteJob.run(id)) {
+                        0 -> {
+                            Downloads.update(id) { copy(st = St.DONE, progress = 1f, speed = 0, eta = -1, note = null, err = null) }
+                            Notif.finished(Downloads.get(id))
+                            return
+                        }
+                        1 -> return
+                        else -> continue // the paired phone cannot download for us: use the old way (download here, then send)
+                    }
+                }
                 if (!it.fetched) {
                     when (it.kind) {
                         Kind.HTTP -> HttpJob.run(id)
@@ -407,5 +432,98 @@ object HttpJob {
         fin.delete()
         if (!part.renameTo(fin)) throw IOException("Could not finish the file")
         Downloads.update(id) { copy(staged = listOf(fin.path), done = fin.length(), total = fin.length(), progress = 1f) }
+    }
+}
+
+/** A direct download that the paired phone (Shadow Explorer) does. This phone only asks, then shows its progress. */
+object RemoteJob {
+    private fun peerOf(it: DlItem): Peer {
+        return Peers.find(Engine.app, it.dest.peerId) ?: throw Permanent("${it.dest.peerName} is not paired any more. Pair it again in Shadow Explorer.")
+    }
+
+    /** 0 = finished, 1 = stopped (paused there), 2 = the other phone is too old, download the old way. */
+    suspend fun run(id: String): Int = withContext(Dispatchers.IO) {
+        val it0 = Downloads.get(id) ?: return@withContext 1
+        val p = peerOf(it0)
+        var rid = it0.rid
+        // Find out whether the job still exists there (after an app restart or a pause).
+        if (rid.isNotEmpty()) {
+            val j = PeerClient.dlList(p).firstOrNull { it.optString("id") == rid }
+            if (j == null) {
+                rid = ""
+            } else if (j.optString("st") == "paused" || j.optString("st") == "failed") {
+                PeerClient.dlOp(p, "dl-resume", rid)
+            }
+        }
+        if (rid.isEmpty()) {
+            val body = JSONObject().put("url", it0.url).put("dir", it0.dest.peerDir).put("title", it0.title)
+            it0.fileName?.let { body.put("name", it) }
+            val h = JSONObject()
+            for ((k, v) in it0.headers) {
+                if (k == "Ext-Hint") body.put("hint", v) else if (k != "Cookie-Page") h.put(k, v)
+            }
+            try {
+                android.webkit.CookieManager.getInstance().getCookie(it0.url)?.let { c -> if (!h.has("Cookie")) h.put("Cookie", c) }
+            } catch (e: Exception) {
+            }
+            body.put("headers", h)
+            rid = try {
+                PeerClient.dlAdd(p, body)
+            } catch (e: PeerException) {
+                if (e.status == 404) {
+                    Downloads.update(id) { copy(remote = false, note = "${p.name} cannot download for you yet, downloading here and sending") }
+                    return@withContext 2
+                }
+                if (e.status in 400..499 && e.status != 401 && e.status != 408 && e.status != 429) throw Permanent(e.message ?: "Refused")
+                throw e
+            }
+            val r = rid
+            Downloads.update(id) { copy(rid = r) }
+        }
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            delay(1500)
+            val cur = Downloads.get(id) ?: return@withContext 1
+            if (!cur.active) return@withContext 1
+            val j = PeerClient.dlList(p).firstOrNull { it.optString("id") == rid }
+            if (j == null) {
+                Downloads.update(id) { copy(rid = "") }
+                throw PeerException("The download is gone from ${p.name}. Starting it again.")
+            }
+            val done = j.optLong("done")
+            val total = j.optLong("total")
+            val speed = j.optLong("speed")
+            val st = j.optString("st")
+            val note = "On ${p.name}"
+            when (st) {
+                "done" -> {
+                    val path = j.optString("path")
+                    Downloads.update(id) {
+                        copy(
+                            done = total.coerceAtLeast(done), total = total.coerceAtLeast(done), speed = 0, eta = -1, progress = 1f, note = null,
+                            outs = listOf("${p.name}: " + path.ifEmpty { it0.dest.peerDir }),
+                            fileName = path.substringAfterLast('/').ifEmpty { fileName },
+                        )
+                    }
+                    return@withContext 0
+                }
+                "failed" -> throw Permanent(j.optString("err").ifEmpty { "Download failed on ${p.name}" })
+                "paused" -> {
+                    // paused on the other phone (by hand): show it, resume with the button
+                    Downloads.update(id) { copy(st = St.PAUSED, speed = 0, eta = -1, note = "Paused on ${p.name}", done = done, total = total, progress = if (total > 0) done.toFloat() / total else 0f) }
+                    return@withContext 1
+                }
+                else -> {
+                    val eta = if (speed > 0 && total > done) (total - done) / speed else -1L
+                    val n = if (st == "waiting") (j.optString("note").ifEmpty { "Waiting" }) + " - " + note else note
+                    Downloads.update(id) {
+                        copy(st = St.RUNNING, done = done, total = total, speed = speed, eta = eta, note = n, err = null,
+                            progress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f)
+                    }
+                }
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        1
     }
 }

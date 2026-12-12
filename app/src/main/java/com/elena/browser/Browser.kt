@@ -62,6 +62,15 @@ object Browser {
     var grabOpen by mutableStateOf(false)
     var addTorrent by mutableStateOf(false)
     var storageAsk by mutableStateOf(false)
+
+    /** Set while the "download to this phone or a paired phone" question is on screen. */
+    var dlAsk by mutableStateOf<DlAsk?>(null)
+    var lastPeerDest: Dest? = null
+
+    /** Asks where a direct download goes (when the setting is on), then calls [go] with the chosen place. */
+    fun askDest(name: String, go: (Dest) -> Unit) {
+        if (!Prefs.s.askWhere) go(Prefs.s.dest) else dlAsk = DlAsk(name, go)
+    }
     var ctxHit by mutableStateOf<CtxHit?>(null)
     var act: MainActivity? = null
     private var nextId = 1
@@ -234,9 +243,11 @@ object Browser {
             val id = Downloads.enqueueTorrent(url, null)
             Downloads.update(id) { copy(headers = headers) }
         } else {
-            Downloads.enqueueHttp(url, if (noName) null else name, name, headers)
+            askDest(name) { d ->
+                Downloads.enqueueHttp(url, if (noName) null else name, name, headers, d)
+                toast("Download started: $name")
+            }
         }
-        toast("Download started: $name")
     }
 
     fun grabMedia(tab: Tab, m: MediaItem, dest: Dest) {
@@ -260,6 +271,20 @@ object Browser {
         }
     }
 
+    /** Like [grabMedia] but asks where to download first, for plain files. Streams always download here (yt-dlp). */
+    fun grabMediaAsk(tab: Tab, m: MediaItem) {
+        if (m.kind == "stream") {
+            grabMedia(tab, m, Prefs.s.dest)
+            toast("Added to Downloads")
+        } else {
+            val n = android.webkit.URLUtil.guessFileName(m.url, null, null).let { if (it.endsWith(".bin") || it.startsWith("downloadfile")) tab.title.ifBlank { hostOf(m.url) } else it }
+            askDest(n) { d ->
+                grabMedia(tab, m, d)
+                toast("Added to Downloads")
+            }
+        }
+    }
+
     fun grabPage(tab: Tab, title: String, thumb: String?, fmt: String, dest: Dest, subs: String = "", alang: String = "") {
         checkStorage()
         Downloads.enqueueYt(tab.url, title, thumb, fmt, dest, mapOf("Cookie-Page" to tab.url, "Referer" to tab.url), subs, alang)
@@ -270,9 +295,11 @@ object Browser {
         checkStorage()
         if (asPage) {
             Downloads.enqueueYt(url, hostOf(url), null, fmt, Prefs.s.dest, mapOf("Cookie-Page" to url, "Referer" to tab.url))
+            toast("Added to Downloads")
         } else {
-            grabMedia(tab, MediaItem(url, "file"), Prefs.s.dest)
+            grabMediaAsk(tab, MediaItem(url, "file"))
         }
-        toast("Added to Downloads")
     }
 }
+
+class DlAsk(val name: String, val go: (Dest) -> Unit)

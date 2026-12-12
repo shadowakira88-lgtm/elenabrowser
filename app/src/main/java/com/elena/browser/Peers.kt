@@ -188,6 +188,30 @@ object PeerClient {
         call(p, "GET", "mkdir", listOf("path" to path)).close()
     }
 
+    /** Asks the paired phone to download [url] itself. Returns the id of the job there. */
+    fun dlAdd(p: Peer, body: JSONObject): String {
+        try {
+            call(p, "PUT", "dl-add", listOf("from" to android.os.Build.MODEL), body.toString().toRequestBody("application/json".toMediaType())).use { r ->
+                return JSONObject(r.body?.string() ?: "{}").getString("id")
+            }
+        } catch (e: PeerException) {
+            if (e.status == 404 || e.status == 405) throw PeerException("Update Shadow Explorer on ${p.name} first (it cannot download for other phones yet).", 404)
+            throw e
+        }
+    }
+
+    fun dlList(p: Peer): List<JSONObject> {
+        call(p, "GET", "dl-list", emptyList()).use { r ->
+            val a = JSONObject(r.body?.string() ?: "{}").optJSONArray("jobs") ?: JSONArray()
+            return (0 until a.length()).map { a.getJSONObject(it) }
+        }
+    }
+
+    /** op: dl-pause, dl-resume, dl-cancel */
+    fun dlOp(p: Peer, op: String, id: String) {
+        call(p, "GET", op, listOf("id" to id)).close()
+    }
+
     private class FileBody(private val f: File, private val onBytes: (Long) -> Unit) : RequestBody() {
         override fun contentType() = "application/octet-stream".toMediaType()
         override fun contentLength() = f.length()
