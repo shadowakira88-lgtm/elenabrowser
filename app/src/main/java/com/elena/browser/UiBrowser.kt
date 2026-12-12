@@ -193,6 +193,7 @@ fun Root() {
             dismissButton = { TextButton(onClick = { Browser.storageAsk = false }) { Text("Later") } },
         )
     }
+    Browser.translateAsk?.let { t -> TranslateDialog(t) { Browser.translateAsk = null } }
     Browser.dlAsk?.let { DlAskDialog(it) { Browser.dlAsk = null } }
     Browser.openAsk?.let { OpenAskDialog(it) { Browser.openAsk = null } }
     Browser.ctxHit?.let { CtxMenu(it) { Browser.ctxHit = null } }
@@ -470,6 +471,15 @@ fun BrowserMenu(tab: Tab, open: Boolean, close: () -> Unit) {
                 tab.desktop = !tab.desktop
                 applyUa(tab)
                 tab.webView?.reload()
+                close()
+            },
+        )
+        val translated = tab.translatedFrom != null && (tab.url.contains("translate.goog") || tab.url.contains("translate.google"))
+        DropdownMenuItem(
+            text = { Text(if (translated) "Show original" else "Translate…") },
+            enabled = tab.url.isNotBlank(),
+            onClick = {
+                if (translated) Browser.showOriginal(tab) else Browser.translateAsk = tab
                 close()
             },
         )
@@ -762,4 +772,34 @@ fun NetIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String,
             tint = if (on) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.45f), modifier = Modifier.size(22.dp),
         )
     }
+}
+
+private val TRANSLATE_LANGS = listOf(
+    "ms" to "Bahasa Melayu", "en" to "English", "id" to "Bahasa Indonesia", "zh-CN" to "中文 (简体)",
+    "zh-TW" to "中文 (繁體)", "ja" to "日本語", "ko" to "한국어", "ar" to "العربية", "th" to "ไทย",
+    "vi" to "Tiếng Việt", "hi" to "हिन्दी", "es" to "Español", "fr" to "Français", "de" to "Deutsch", "ru" to "Русский",
+)
+
+@Composable
+fun TranslateDialog(tab: Tab, onDismiss: () -> Unit) {
+    val last = remember { Prefs.translateLang }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Translate this page to") },
+        text = {
+            LazyColumn {
+                items(TRANSLATE_LANGS) { (code, name) ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { Browser.translate(tab, code); onDismiss() }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(name, modifier = Modifier.weight(1f), fontWeight = if (code == last) FontWeight.Bold else FontWeight.Normal)
+                        if (code == last) Text("last used", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

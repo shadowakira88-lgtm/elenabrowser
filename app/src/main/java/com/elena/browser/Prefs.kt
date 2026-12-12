@@ -115,6 +115,10 @@ object Prefs {
             .apply()
     }
 
+    var translateLang: String
+        get() = sp.getString("tr_lang", "ms") ?: "ms"
+        set(v) { sp.edit().putString("tr_lang", v).apply() }
+
     fun fabPos(key: String): androidx.compose.ui.geometry.Offset =
         androidx.compose.ui.geometry.Offset(sp.getFloat("fab_${key}_x", 0f), sp.getFloat("fab_${key}_y", 0f))
 

@@ -32,6 +32,9 @@ class Tab(val id: Int, val incognito: Boolean) {
     var pendingUrl: String? = null
     var lastStarted: String = ""
 
+    /** The original address while this tab shows a translated copy of it. */
+    var translatedFrom: String? = null
+
     /** Saved web view state (back/forward list) from the last run, used once when the web view is created. */
     var state: ByteArray? = null
 
@@ -75,6 +78,26 @@ object Browser {
 
     /** Path of a finished download waiting for the "open with" choice. */
     var openAsk by mutableStateOf<String?>(null)
+
+    /** The tab whose "Translate to..." language list is on screen. */
+    var translateAsk by mutableStateOf<Tab?>(null)
+
+    fun translate(tab: Tab, lang: String) {
+        val orig = tab.translatedFrom ?: tab.url
+        if (!orig.startsWith("http")) {
+            toast("Only web pages can be translated")
+            return
+        }
+        Prefs.translateLang = lang
+        go(tab, "https://translate.google.com/translate?sl=auto&tl=$lang&u=" + android.net.Uri.encode(orig))
+        tab.translatedFrom = orig
+    }
+
+    fun showOriginal(tab: Tab) {
+        val o = tab.translatedFrom ?: return
+        tab.translatedFrom = null
+        go(tab, o)
+    }
     var lastPeerDest: Dest? = null
 
     /** Asks where a direct download goes (when the setting is on), then calls [go] with the chosen place. */
