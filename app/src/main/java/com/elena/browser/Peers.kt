@@ -188,6 +188,9 @@ object PeerClient {
         call(p, "GET", "mkdir", listOf("path" to path)).close()
     }
 
+    /** What the paired device can do (info answer of its server). */
+    fun features(p: Peer): JSONObject = ping(p, base(p))
+
     /** Asks the paired phone to download [url] itself. Returns the id of the job there. */
     fun dlAdd(p: Peer, body: JSONObject): String {
         try {

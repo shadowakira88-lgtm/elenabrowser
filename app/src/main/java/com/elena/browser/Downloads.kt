@@ -210,7 +210,7 @@ object Downloads {
         alang: String = "",
     ): String {
         val id = newId()
-        add(DlItem(id = id, kind = Kind.YT, url = url, title = title.ifBlank { hostOf(url) }, thumb = thumb, dest = dest, fmt = fmt, headers = headers, subs = subs, alang = alang))
+        add(DlItem(id = id, kind = Kind.YT, url = url, title = title.ifBlank { hostOf(url) }, thumb = thumb, dest = dest, fmt = fmt, headers = headers, subs = subs, alang = alang, remote = dest.isPeer))
         Engine.kick()
         return id
     }

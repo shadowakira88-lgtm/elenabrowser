@@ -446,6 +446,13 @@ object RemoteJob {
         val it0 = Downloads.get(id) ?: return@withContext 1
         val p = peerOf(it0)
         var rid = it0.rid
+        if (it0.kind == Kind.YT && rid.isEmpty()) {
+            val f = try { PeerClient.features(p) } catch (e: PeerException) { throw e }
+            if (f.optInt("yt", 0) != 1) {
+                Downloads.update(id) { copy(remote = false, note = "${p.name} cannot read video pages yet (update Shadow Explorer there), downloading here and sending") }
+                return@withContext 2
+            }
+        }
         // Find out whether the job still exists there (after an app restart or a pause).
         if (rid.isNotEmpty()) {
             val j = PeerClient.dlList(p).firstOrNull { it.optString("id") == rid }
@@ -459,13 +466,19 @@ object RemoteJob {
             val body = JSONObject().put("url", it0.url).put("dir", it0.dest.peerDir).put("title", it0.title)
             it0.fileName?.let { body.put("name", it) }
             val h = JSONObject()
+            val yt = it0.kind == Kind.YT
+            if (yt) body.put("kind", "yt").put("fmt", it0.fmt).put("subs", it0.subs).put("alang", it0.alang)
             for ((k, v) in it0.headers) {
-                if (k == "Ext-Hint") body.put("hint", v) else if (k != "Cookie-Page") h.put(k, v)
+                if (k == "Ext-Hint") body.put("hint", v) else if (k != "Cookie-Page" || yt) h.put(k, v)
             }
             try {
-                android.webkit.CookieManager.getInstance().getCookie(it0.url)?.let { c -> if (!h.has("Cookie")) h.put("Cookie", c) }
+                val cu = if (yt) (it0.headers["Cookie-Page"] ?: it0.url) else it0.url
+                if (!yt || Prefs.s.useCookies) {
+                    android.webkit.CookieManager.getInstance().getCookie(cu)?.let { c -> if (!h.has("Cookie")) h.put("Cookie", c) }
+                }
             } catch (e: Exception) {
             }
+            if (yt && !h.has("User-Agent")) webUa?.let { h.put("User-Agent", it) }
             body.put("headers", h)
             rid = try {
                 PeerClient.dlAdd(p, body)
@@ -515,7 +528,8 @@ object RemoteJob {
                 }
                 else -> {
                     val eta = if (speed > 0 && total > done) (total - done) / speed else -1L
-                    val n = if (st == "waiting") (j.optString("note").ifEmpty { "Waiting" }) + " - " + note else note
+                    val rn = j.optString("note")
+                    val n = if (st == "waiting") (rn.ifEmpty { "Waiting" }) + " - " + note else if (rn.isNotEmpty() && rn != "null") "$rn - $note" else note
                     Downloads.update(id) {
                         copy(st = St.RUNNING, done = done, total = total, speed = speed, eta = eta, note = n, err = null,
                             progress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f)
