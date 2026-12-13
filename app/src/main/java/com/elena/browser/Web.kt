@@ -33,6 +33,68 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 
+/**
+ * Runs at the start of every page and frame. Players that feed a blob: video fetch a playlist or an API answer first.
+ * This watches those answers and reports a stream (m3u8 / mpd) or a video address found inside them.
+ */
+private const val SNIFF_JS = """
+(function(){
+  if (window.__stSniff || typeof ElenaBridge === 'undefined') return;
+  window.__stSniff = 1;
+  var seen = {};
+  function rep(u, k) {
+    try {
+      u = new URL(u, location.href).href;
+      if (!/^https?:/.test(u) || seen[u]) return;
+      seen[u] = 1;
+      ElenaBridge.media(JSON.stringify([{u: u, k: k, r: location.href}]));
+    } catch (e) {}
+  }
+  function chk(url, ct, len, getText) {
+    try {
+      ct = ct || '';
+      if (/mpegurl/i.test(ct) || /dash\+xml/i.test(ct)) return rep(url, 'stream');
+      var texty = /json|text|javascript|xml/i.test(ct) || ct === '';
+      var small = /octet-stream/i.test(ct) && len > 0 && len < 100000;
+      if (!texty && !small) return;
+      getText(function (t) {
+        if (!t || t.length > 400000) return;
+        if (t.indexOf('#EXTM3U') === 0) return rep(url, 'stream');
+        if (/^\s*<MPD/.test(t)) return rep(url, 'stream');
+        var m = t.replace(/\\\//g, '/').match(/https?:\/\/[^"'\s\\<>]+?\.(?:m3u8|mpd|mp4)(?:\?[^"'\s\\<>]*)?/gi);
+        if (m) m.slice(0, 6).forEach(function (x) { rep(x, /\.(m3u8|mpd)/i.test(x.split('?')[0]) ? 'stream' : 'video'); });
+      });
+    } catch (e) {}
+  }
+  var of = window.fetch;
+  if (of) window.fetch = function () {
+    var a = arguments, p = of.apply(this, a);
+    try {
+      var url = (a[0] && a[0].url) || String(a[0]);
+      p.then(function (r) {
+        chk(url, r.headers.get('content-type'), parseInt(r.headers.get('content-length') || '0'), function (cb) {
+          r.clone().text().then(cb).catch(function () {});
+        });
+      }).catch(function () {});
+    } catch (e) {}
+    return p;
+  };
+  var oo = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u) {
+    var self = this, url = u;
+    try {
+      this.addEventListener('load', function () {
+        var ct = self.getResponseHeader('content-type');
+        chk(String(url), ct, parseInt(self.getResponseHeader('content-length') || '0'), function (cb) {
+          if (self.responseType === '' || self.responseType === 'text') cb(self.responseText);
+        });
+      });
+    } catch (e) {}
+    return oo.apply(this, arguments);
+  };
+})();
+"""
+
 private const val SCAN_JS = """
 (function(){
   if (window.__elenaInit) { try { window.__elenaScan(); } catch(e){} return; }
@@ -58,6 +120,14 @@ private const val SCAN_JS = """
       var u=best(i.getAttribute('srcset'))||i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||i.getAttribute('data-lazy-src');
       if(u && ((w>=150&&h>=150) || (!w && i.getAttribute('data-src')))) add(u,'image',{w:w,h:h});
     });
+    try {
+      var re=/https?:\\?\/\\?\/[^"'\s\\<>]+?\.(?:m3u8|mpd|mp4)(?:\?[^"'\s\\<>]*)?/gi;
+      document.querySelectorAll('script:not([src])').forEach(function(sc){
+        var t=sc.textContent||''; if(t.length>400000) return;
+        var m=t.replace(/\\\//g,'/').match(re); if(!m) return;
+        m.slice(0,8).forEach(function(x){ add(x, /\.(m3u8|mpd)/i.test(x.split('?')[0])?'stream':'video'); });
+      });
+    } catch(e){}
     document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"]').forEach(function(m){ add(m.content,'video'); });
     document.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"]').forEach(function(m){ add(m.content,'image',{w:0,h:0}); });
     return out;
@@ -91,8 +161,9 @@ fun applyUa(tab: Tab) {
 fun sniffKind(url: String): String? {
     val l = url.substringBefore('?').substringBefore('#').lowercase()
     if (url.contains("googlevideo.com")) return null
+    val full = url.lowercase()
     return when {
-        l.endsWith(".m3u8") || l.endsWith(".mpd") -> "stream"
+        l.endsWith(".m3u8") || l.endsWith(".mpd") || full.contains(".m3u8?") || full.contains(".m3u8&") || full.contains("/m3u8/") -> "stream"
         l.endsWith(".mp4") || l.endsWith(".webm") || l.endsWith(".mov") || l.endsWith(".mkv") || l.endsWith(".m4v") || l.endsWith(".flv") -> "video"
         l.endsWith(".mp3") || l.endsWith(".m4a") || l.endsWith(".aac") || l.endsWith(".ogg") || l.endsWith(".opus") || l.endsWith(".wav") -> "audio"
         else -> null
@@ -109,7 +180,7 @@ class ScanBridge(private val tab: Tab) {
                 val o = a.getJSONObject(it)
                 val u = o.getString("u")
                 if (!u.startsWith("http")) return@mapNotNull null
-                MediaItem(u, o.optString("k", "image"), if (o.isNull("p")) null else o.optString("p"), o.optInt("w"), o.optInt("h"))
+                MediaItem(u, o.optString("k", "image"), if (o.isNull("p")) null else o.optString("p"), o.optInt("w"), o.optInt("h"), if (o.isNull("r")) null else o.optString("r"))
             }
             mainHandler.post { tab.addMedia(list) }
         } catch (e: Exception) {
@@ -266,6 +337,12 @@ fun createWebView(a: Activity, tab: Tab): WebView {
     CookieManager.getInstance().setAcceptThirdPartyCookies(wv, Prefs.s.thirdPartyCookies)
     wv.setBackgroundColor(android.graphics.Color.WHITE)
     wv.addJavascriptInterface(ScanBridge(tab), "ElenaBridge")
+    try {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(wv, SNIFF_JS, setOf("*"))
+        }
+    } catch (e: Throwable) {
+    }
     wv.addJavascriptInterface(TranslateBridge(wv), "ShadowTr")
     wv.setDownloadListener { url, ua, cd, mime, _ -> Browser.onWebDownload(tab, url, ua, cd, mime) }
     wv.webViewClient = ElenaClient(a, tab)

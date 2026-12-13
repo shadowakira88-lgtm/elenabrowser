@@ -13,7 +13,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 
 /** A video, audio, stream or image found on the page. kind = video | audio | stream | image */
-data class MediaItem(val url: String, val kind: String, val poster: String? = null, val w: Int = 0, val h: Int = 0)
+data class MediaItem(val url: String, val kind: String, val poster: String? = null, val w: Int = 0, val h: Int = 0, val ref: String? = null)
 
 class Tab(val id: Int, val incognito: Boolean) {
     var webView: WebView? = null
@@ -355,7 +355,8 @@ object Browser {
         val m = m0.copy(url = cleanMediaUrl(m0.url))
         checkStorage()
         val headers = HashMap<String, String>()
-        if (tab.url.isNotBlank()) headers["Referer"] = tab.url
+        val refUrl = m.ref?.takeIf { it.startsWith("http") } ?: tab.url
+        if (refUrl.isNotBlank()) headers["Referer"] = refUrl
         webUa?.let { headers["User-Agent"] = it }
         val title = tab.title.ifBlank { hostOf(tab.url) }
         if (m.kind == "stream") {
