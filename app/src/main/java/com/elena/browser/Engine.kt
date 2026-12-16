@@ -14,6 +14,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,6 +29,9 @@ import java.util.concurrent.TimeUnit
 
 /** An error that retrying will not fix. The message is shown to the user. */
 class Permanent(msg: String) : Exception(msg)
+
+/** The source file changed while it was being fetched: the next try starts from the beginning. */
+class RestartDownload(msg: String) : Exception(msg)
 
 /**
  * Runs the downloads. Every download is split in two steps that can each be resumed:
@@ -349,11 +355,180 @@ object HttpJob {
         return n
     }
 
+    private const val PARTS = 6
+    private const val MIN_PARALLEL = 8L * 1024 * 1024
+
+    private fun baseRequest(it0: DlItem, range: String?): Request.Builder {
+        val rb = Request.Builder().url(it0.url)
+        for ((k, v) in it0.headers) if (k != "Cookie-Page" && k != "Ext-Hint") rb.header(k, v)
+        try {
+            CookieManager.getInstance().getCookie(it0.url)?.let { rb.header("Cookie", it) }
+        } catch (e: Exception) {
+        }
+        if (range != null) rb.header("Range", range)
+        return rb
+    }
+
+    /**
+     * A big file is fetched in 6 parts at the same time: many providers slow down every single connection
+     * but not several of them. Returns false when this download should use the normal single connection
+     * (small file, no range support, or an old single-connection download that is being resumed).
+     * The position of every part is kept in data.pos, so pause, retry and restart continue where they stopped.
+     */
+    private suspend fun parallel(id: String, it0: DlItem, part: File): Boolean {
+        val work = part.parentFile ?: return false
+        val posFile = File(work, "data.pos")
+        val from = LongArray(PARTS)
+        val to = LongArray(PARTS)
+        val pos = java.util.concurrent.atomic.AtomicLongArray(PARTS)
+        val total: Long
+        if (posFile.exists()) {
+            val j = try { JSONObject(posFile.readText()) } catch (e: Exception) { null }
+            if (j == null || !part.exists()) {
+                posFile.delete()
+                return false
+            }
+            total = j.getLong("total")
+            val a = j.getJSONArray("pos")
+            val size = (total + PARTS - 1) / PARTS
+            for (i in 0 until PARTS) {
+                from[i] = i * size
+                to[i] = minOf(total - 1, from[i] + size - 1)
+                pos.set(i, a.getLong(i))
+            }
+        } else {
+            if (part.exists() && part.length() > 0) return false // an older single-connection download: keep resuming it
+            val probe = withContext(Dispatchers.IO) {
+                val call = Engine.http.newCall(baseRequest(it0, "bytes=0-0").build())
+                val reg = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+                try {
+                    call.execute().use { r ->
+                        if (r.code != 206) return@use null
+                        val t = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: -1L
+                        if (t < MIN_PARALLEL) return@use null
+                        val name = it0.fileName ?: nameFromHeaders(r.header("Content-Disposition"), r.request.url, it0.title, r.header("Content-Type"), it0.headers["Ext-Hint"])
+                        val etag = r.header("ETag")?.takeIf { !it.startsWith("W/") } ?: r.header("Last-Modified")
+                        Triple(t, name, etag)
+                    }
+                } catch (e: IOException) {
+                    null
+                } finally {
+                    reg?.dispose()
+                }
+            } ?: return false
+            total = probe.first
+            Downloads.update(id) { copy(fileName = probe.second, etag = probe.third, total = total, title = if (title == hostOf(url) || title.isBlank()) probe.second else title) }
+            withContext(Dispatchers.IO) { java.io.RandomAccessFile(part, "rw").use { it.setLength(total) } }
+            val size = (total + PARTS - 1) / PARTS
+            for (i in 0 until PARTS) {
+                from[i] = i * size
+                to[i] = minOf(total - 1, from[i] + size - 1)
+                pos.set(i, from[i])
+            }
+        }
+        fun save() {
+            try {
+                val arr = org.json.JSONArray()
+                for (i in 0 until PARTS) arr.put(pos.get(i))
+                posFile.writeText(JSONObject().put("total", total).put("pos", arr).toString())
+            } catch (e: Exception) {
+            }
+        }
+        fun doneBytes(): Long {
+            var d = 0L
+            for (i in 0 until PARTS) d += pos.get(i) - from[i]
+            return d
+        }
+        save()
+        val etag = Downloads.get(id)?.etag
+        try {
+            coroutineScope {
+                val workers = (0 until PARTS).map { i ->
+                    async(Dispatchers.IO) {
+                        var tries = 0
+                        while (pos.get(i) <= to[i]) {
+                            currentCoroutineContext().ensureActive()
+                            val call = Engine.http.newCall(baseRequest(it0, "bytes=${pos.get(i)}-${to[i]}").also { rb -> etag?.let { rb.header("If-Range", it) } }.build())
+                            val reg = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+                            try {
+                                call.execute().use { r ->
+                                    if (r.code == 200) {
+                                        posFile.delete()
+                                        part.delete()
+                                        throw RestartDownload("The file changed on the server, restarting the download")
+                                    }
+                                    if (r.code != 206) {
+                                        if (r.code in 400..499 && r.code != 408 && r.code != 429) throw Permanent("The server refused the download (HTTP ${r.code}).")
+                                        throw IOException("HTTP ${r.code}")
+                                    }
+                                    val body = r.body ?: throw IOException("Empty response")
+                                    java.io.RandomAccessFile(part, "rw").use { raf ->
+                                        raf.seek(pos.get(i))
+                                        val buf = ByteArray(128 * 1024)
+                                        val inp = body.byteStream()
+                                        while (pos.get(i) <= to[i]) {
+                                            val n = inp.read(buf, 0, minOf(buf.size.toLong(), to[i] - pos.get(i) + 1).toInt())
+                                            if (n < 0) throw IOException("The connection closed before the file was complete")
+                                            raf.write(buf, 0, n)
+                                            pos.addAndGet(i, n.toLong())
+                                        }
+                                    }
+                                }
+                                tries = 0
+                            } catch (e: IOException) {
+                                currentCoroutineContext().ensureActive()
+                                if (++tries >= 4) throw e
+                                delay(1000L * tries)
+                            } finally {
+                                reg?.dispose()
+                            }
+                        }
+                    }
+                }
+                val ticker = launch {
+                    var lastT = System.currentTimeMillis()
+                    var lastB = doneBytes()
+                    var saved = lastT
+                    while (true) {
+                        delay(400)
+                        val now = System.currentTimeMillis()
+                        val d = doneBytes()
+                        val sp = (d - lastB) * 1000 / maxOf(1, now - lastT)
+                        Downloads.update(id) {
+                            copy(done = d, speed = sp, progress = d.toFloat() / total, eta = if (sp > 0) (total - d) / sp else -1)
+                        }
+                        lastT = now
+                        lastB = d
+                        if (now - saved > 2000) {
+                            save()
+                            saved = now
+                        }
+                    }
+                }
+                workers.awaitAll()
+                ticker.cancel()
+            }
+        } finally {
+            save()
+        }
+        if (doneBytes() < total) throw IOException("The connection closed before the file was complete")
+        posFile.delete()
+        return true
+    }
+
     suspend fun run(id: String) {
         val it0 = Downloads.get(id) ?: return
         val work = Paths.work(id)
         work.mkdirs()
         val part = File(work, "data.part")
+        if (parallel(id, it0, part)) {
+            val cur = Downloads.get(id) ?: return
+            val fin = File(work, cur.fileName ?: "download")
+            fin.delete()
+            if (!part.renameTo(fin)) throw IOException("Could not finish the file")
+            Downloads.update(id) { copy(staged = listOf(fin.path), done = fin.length(), total = fin.length(), progress = 1f) }
+            return
+        }
         var have = if (part.exists()) part.length() else 0L
         val rb = Request.Builder().url(it0.url)
         for ((k, v) in it0.headers) if (k != "Cookie-Page" && k != "Ext-Hint") rb.header(k, v)
