@@ -93,8 +93,31 @@ fun copyRec(src: File, dst: File) {
 fun movePath(src: File, dst: File) {
     dst.parentFile?.mkdirs()
     if (src.renameTo(dst)) return
-    copyRec(src, dst)
+    try {
+        copyRec(src, dst)
+    } catch (e: Exception) {
+        // never leave a half-written copy behind: a retry would make "name (1)", "name (2)"...
+        try { dst.deleteRecursively() } catch (_: Exception) {}
+        throw e
+    }
     src.deleteRecursively()
+}
+
+/**
+ * Can a single file of [size] bytes be stored in [dir]? A memory card formatted as FAT32 refuses
+ * any file of 4 GB or more, so we ask the card for that size first with an empty probe file.
+ */
+fun canHoldFile(dir: File, size: Long): Boolean {
+    if (size < 4L * 1024 * 1024 * 1024 - 1) return true
+    val probe = File(dir, ".elena-size-probe")
+    return try {
+        java.io.RandomAccessFile(probe, "rw").use { it.setLength(size) }
+        true
+    } catch (e: Exception) {
+        false
+    } finally {
+        try { probe.delete() } catch (_: Exception) {}
+    }
 }
 
 fun hostOf(url: String): String = try {

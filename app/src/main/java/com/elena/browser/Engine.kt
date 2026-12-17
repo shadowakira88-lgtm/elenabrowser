@@ -252,7 +252,19 @@ object Engine {
             val src = staged[i]
             if (!src.exists()) continue
             Downloads.update(id) { copy(note = "Saving ${src.name}...") }
-            val dst = uniqueFile(dir, src.name)
+            var target = dir
+            val big = src.isFile && src.length() >= 4L * 1024 * 1024 * 1024 - 1
+            if (big && !withContext(Dispatchers.IO) { canHoldFile(dir, src.length()) }) {
+                // FAT32 memory card: one file cannot be 4 GB or more. Keep it whole on the phone instead.
+                val alt = File(defaultDownloadDir())
+                alt.mkdirs()
+                if (alt.path == dir.path || !alt.canWrite()) {
+                    throw Permanent("${dir.path} is FAT32 and cannot hold a file of 4 GB or more. Format the card as exFAT, or pick a folder on the internal storage.")
+                }
+                target = alt
+                Downloads.update(id) { copy(note = "Card is FAT32 (max 4 GB per file): saving ${src.name} to internal storage") }
+            }
+            val dst = uniqueFile(target, src.name)
             withContext(Dispatchers.IO) { movePath(src, dst) }
             outs += dst.path
             Downloads.update(id) { copy(sent = i + 1, outs = outs.toList()) }
