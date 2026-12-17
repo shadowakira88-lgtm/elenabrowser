@@ -106,6 +106,33 @@ fun hostOf(url: String): String = try {
 fun defaultDownloadDir(): String =
     File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ElenaBrowser").path
 
+/**
+ * The storage volumes of this phone: the internal storage and any memory card or USB drive.
+ * "/storage" itself cannot be listed by apps, so the folder picker shows these instead.
+ */
+fun storageRoots(ctx: Context): List<Pair<String, String>> {
+    val out = LinkedHashMap<String, String>()
+    out["/storage/emulated/0"] = "Internal storage"
+    try {
+        ctx.getExternalFilesDirs(null).filterNotNull().forEach { d ->
+            val root = d.path.substringBefore("/Android/data")
+            if (root.startsWith("/storage/") && root != "/storage/emulated/0" && !root.startsWith("/storage/emulated")) {
+                out[root] = "Memory card (" + root.substringAfterLast('/') + ")"
+            }
+        }
+    } catch (e: Exception) {
+    }
+    try {
+        File("/storage").listFiles()?.forEach { f ->
+            if (f.isDirectory && f.name != "self" && f.name != "emulated" && f.canRead() && !out.containsKey(f.path)) {
+                out[f.path] = "Memory card (" + f.name + ")"
+            }
+        }
+    } catch (e: Exception) {
+    }
+    return out.map { Pair(it.value, it.key) }
+}
+
 object Perm {
     fun hasStorage(ctx: Context): Boolean =
         if (Build.VERSION.SDK_INT >= 30) {

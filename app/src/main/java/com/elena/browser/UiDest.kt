@@ -91,7 +91,9 @@ fun DestPicker(initial: Dest, onDismiss: () -> Unit, onPick: (Dest) -> Unit) {
         loading = true
         withContext(Dispatchers.IO) {
             try {
-                if (peer == null) {
+                if (peer == null && path.trimEnd('/') == "/storage") {
+                    folders = storageRoots(ctx)
+                } else if (peer == null) {
                     val d = File(path)
                     val l = d.listFiles()
                     if (l == null) {
@@ -162,7 +164,7 @@ fun DestPicker(initial: Dest, onDismiss: () -> Unit, onPick: (Dest) -> Unit) {
                         if (peer != null && path.isEmpty()) "Storage of ${peer.name}" else path, fontSize = 13.sp,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = { newFolder = true }, enabled = !(peer != null && path.isEmpty())) {
+                    IconButton(onClick = { newFolder = true }, enabled = !(peer != null && path.isEmpty()) && !(peer == null && path.trimEnd('/') == "/storage")) {
                         Icon(Icons.Filled.CreateNewFolder, contentDescription = "New folder")
                     }
                 }
@@ -190,7 +192,7 @@ fun DestPicker(initial: Dest, onDismiss: () -> Unit, onPick: (Dest) -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
                     Button(
-                        enabled = !(peer != null && path.isEmpty()) && !(device.isNotEmpty() && peer == null),
+                        enabled = !(peer != null && path.isEmpty()) && !(device.isNotEmpty() && peer == null) && !(peer == null && path.trimEnd('/') == "/storage"),
                         onClick = {
                             onPick(
                                 if (peer == null) Dest("local", localDir = path)
