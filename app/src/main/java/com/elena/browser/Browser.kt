@@ -38,6 +38,12 @@ class Tab(val id: Int, val incognito: Boolean) {
     /** Target language while this tab (and only this tab) keeps translating the pages it opens. */
     var translateLang: String? = null
 
+    /** A window another page opened and kept behind: it comes to the front when it turns out to be a sign-in window. */
+    var popupCheck = false
+
+    /** Opened by a script without a tap (blocked as a pop-up unless it is a sign-in window). */
+    var autoPopup = false
+
     /** Saved web view state (back/forward list) from the last run, used once when the web view is created. */
     var state: ByteArray? = null
 
@@ -122,6 +128,48 @@ object Browser {
         if (select) cur = tabs.size - 1
         if (!url.isNullOrBlank()) go(t, url)
         return t
+    }
+
+    fun bringToFront(tab: Tab) {
+        val i = tabs.indexOf(tab)
+        if (i >= 0) cur = i
+    }
+
+    /** Sign-in pages (Google, Facebook, Apple, Microsoft, any OAuth address) that must be allowed to show. */
+    fun isAuthUrl(u: android.net.Uri): Boolean {
+        val h = (u.host ?: "").lowercase()
+        val p = (u.path ?: "").lowercase()
+        if (h == "accounts.google.com" || h == "accounts.youtube.com" || h == "appleid.apple.com") return true
+        if (h == "login.microsoftonline.com" || h == "login.live.com" || h == "id.twitch.tv") return true
+        if (h.endsWith("facebook.com") && (p.contains("oauth") || p.contains("login") || p.contains("dialog"))) return true
+        if (h.endsWith("google.com") && (p.startsWith("/o/oauth2") || p.startsWith("/signin"))) return true
+        if (p.contains("/oauth") || p.contains("/authorize") || p.contains("/sso")) return true
+        return h.startsWith("login.") || h.startsWith("auth.") || h.startsWith("sso.") || h.startsWith("signin.")
+    }
+
+    private fun siteOf(host: String?): String = (host ?: "").lowercase().split('.').takeLast(2).joinToString(".")
+
+    /**
+     * First address of a window that was kept behind. Returns true when the window should be closed (a pop-up ad).
+     */
+    fun popupNavigated(tab: Tab, u: android.net.Uri): Boolean {
+        if (!tab.popupCheck) return false
+        val s = u.toString()
+        if (!s.startsWith("http")) return false
+        if (isAuthUrl(u)) {
+            tab.popupCheck = false
+            tab.autoPopup = false
+            mainHandler.post { bringToFront(tab) }
+            return false
+        }
+        if (tab.autoPopup) {
+            val from = tab.opener?.url?.let { android.net.Uri.parse(it).host }
+            // The site may send its own window through its own address first on the way to the sign-in page.
+            if (siteOf(u.host) == siteOf(from)) return false
+            tab.popupCheck = false
+            return true
+        }
+        return false
     }
 
     fun ensureWeb(tab: Tab): WebView {

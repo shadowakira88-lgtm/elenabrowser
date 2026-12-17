@@ -316,7 +316,8 @@ fun createWebView(a: Activity, tab: Tab): WebView {
     s.databaseEnabled = true
     s.mediaPlaybackRequiresUserGesture = false
     s.setSupportMultipleWindows(true)
-    s.javaScriptCanOpenWindowsAutomatically = !Prefs.s.blockPopups
+    // Always allowed here: sign-in windows are often opened after a delay, and onCreateWindow decides about ads.
+    s.javaScriptCanOpenWindowsAutomatically = true
     s.builtInZoomControls = true
     s.displayZoomControls = false
     s.setSupportZoom(true)
@@ -358,6 +359,10 @@ private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replac
 private class ElenaClient(private val a: Activity, private val tab: Tab) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val u = request.url
+        if (request.isForMainFrame && Browser.popupNavigated(tab, u)) {
+            mainHandler.post { Browser.closeTab(tab) }
+            return true
+        }
         val scheme = u.scheme ?: return false
         when (scheme) {
             "http", "https", "about", "data", "blob", "javascript" -> return false
@@ -431,6 +436,10 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        if (request.isForMainFrame && Browser.popupNavigated(tab, request.url)) {
+            mainHandler.post { Browser.closeTab(tab) }
+            return WebResourceResponse("text/plain", "UTF-8", 200, "OK", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
+        }
         if (Prefs.s.blockAds && !request.isForMainFrame && AdBlock.isAd(request.url.host)) {
             return WebResourceResponse("text/plain", "UTF-8", 200, "OK", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
         }
@@ -496,9 +505,12 @@ private class ElenaChrome(private val a: Activity, private val tab: Tab) : WebCh
     }
 
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-        if (Prefs.s.blockPopups && !isUserGesture) return false
-        // Pages open extra windows for ads and for target=_blank links. Keep the person on the page: add the tab behind.
-        val t = Browser.newTab(null, tab.incognito, !Prefs.s.blockAppJumps, tab)
+        // Pages open extra windows for ads, for sign-in and for target=_blank links. Keep the person on the page: add the tab behind.
+        // A window kept behind that turns out to be a sign-in page (Google, Facebook...) is brought to the front.
+        val front = isUserGesture && !Prefs.s.blockAppJumps
+        val t = Browser.newTab(null, tab.incognito, front, tab)
+        t.popupCheck = !front
+        t.autoPopup = Prefs.s.blockPopups && !isUserGesture
         val wv = Browser.ensureWeb(t)
         val transport = resultMsg.obj as WebView.WebViewTransport
         transport.webView = wv
