@@ -380,7 +380,9 @@ private fun PageVideoCard(tab: Tab, dest: Dest, onClose: () -> Unit) {
         st = GrabState.Loading
         scope.launch {
             st = try {
-                GrabState.Ready(YtCore.info(tab.url))
+                GrabState.Ready(kotlinx.coroutines.withTimeout(120_000L) { YtCore.info(tab.url) })
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                GrabState.Err("Reading this page took more than 2 minutes. Tap Try again, or Share log so Elena can see why.")
             } catch (e: Throwable) {
                 GrabState.Err(YtCore.classify(e.message ?: "") ?: (e.message ?: "Could not read this page").lines().last().take(200))
             }

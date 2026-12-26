@@ -337,6 +337,7 @@ fun createWebView(a: Activity, tab: Tab): WebView {
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(wv, Prefs.s.thirdPartyCookies)
     wv.setBackgroundColor(android.graphics.Color.WHITE)
+    wv.overScrollMode = android.view.View.OVER_SCROLL_NEVER
     wv.addJavascriptInterface(ScanBridge(tab), "ElenaBridge")
     try {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -415,6 +416,8 @@ private class ElenaClient(private val a: Activity, private val tab: Tab) : WebVi
         if (t.isNotBlank()) tab.title = t
         if (!tab.incognito && url.startsWith("http")) Store.addHistory(t, url)
         tab.translateLang?.let { TranslateBridge.start(view, it) }
+        // a page must never sit pushed sideways with an empty strip beside it
+        if (view.scrollX != 0 && !tab.desktop) view.scrollTo(0, view.scrollY)
         if (Prefs.s.downloaderOn) view.evaluateJavascript(SCAN_JS, null)
         if (Prefs.s.blockAds) {
             view.evaluateJavascript(AdBlock.CLEAN_JS, null)

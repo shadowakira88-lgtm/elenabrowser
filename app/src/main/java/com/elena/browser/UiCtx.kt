@@ -60,7 +60,8 @@ fun CtxMenu(h: CtxHit, onClose: () -> Unit) {
     }
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.padding(bottom = 24.dp)) {
-            val head = h.video.ifEmpty { h.img.ifEmpty { h.link.ifEmpty { h.frame } } }.ifEmpty { h.page }
+            val head = if (h.video.startsWith("blob:") || h.video.startsWith("data:")) h.title.ifEmpty { h.page }
+                else h.video.ifEmpty { h.img.ifEmpty { h.link.ifEmpty { h.frame } } }.ifEmpty { h.page }
             Text(head, fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
             HorizontalDivider()
             if (!on) {
@@ -79,11 +80,11 @@ fun CtxMenu(h: CtxHit, onClose: () -> Unit) {
                         onClose()
                     }
                 }
-                Item(Icons.Filled.Videocam, "Download video of this page (best quality)") {
+                Item(Icons.Filled.Videocam, if (h.video.isNotEmpty() || h.player) "Download this video (best quality)" else "Download video of this page (best quality)") {
                     Browser.grabLink(tab, h.page, true)
                     onClose()
                 }
-                Item(Icons.Filled.MusicNote, "Download audio only (MP3)") {
+                Item(Icons.Filled.MusicNote, if (h.video.isNotEmpty() || h.player) "Download this video as audio only (MP3)" else "Download audio only (MP3)") {
                     Browser.grabLink(tab, h.page, true, "audio")
                     onClose()
                 }
