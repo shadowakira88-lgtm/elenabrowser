@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
@@ -271,8 +272,8 @@ fun BrowserScreen() {
                 SmallFloatingActionButton(
                     onClick = { tab.webView?.goForward(); tab.showForward = false },
                     modifier = Modifier.align(Alignment.BottomStart).padding(16.dp).dragFab("fwd", area, false),
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Go forward to the page you just left")
                 }
@@ -328,9 +329,9 @@ fun TopBar(tab: Tab, focused: Boolean, setFocused: (Boolean) -> Unit, text: Text
 
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = if (tab.incognito) cs.primaryContainer else cs.surfaceVariant,
-            modifier = Modifier.weight(1f).height(46.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = if (tab.incognito) cs.primaryContainer else cs.surfaceContainerHigh,
+            modifier = Modifier.weight(1f).height(44.dp),
         ) {
             Row(Modifier.padding(start = 14.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -398,14 +399,14 @@ fun TopBar(tab: Tab, focused: Boolean, setFocused: (Boolean) -> Unit, text: Text
             onHold = { Browser.screen = Screen.DNS })
         Spacer(Modifier.width(4.dp))
         Box(
-            Modifier.size(34.dp).border(BorderStroke(2.dp, cs.onSurface), RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))
+            Modifier.size(32.dp).border(BorderStroke(1.dp, cs.onSurface.copy(alpha = 0.2f)), RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))
                 .clickable {
                     Browser.current()?.let { captureThumb(it) }
                     Browser.screen = Screen.TABS
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Text("${Browser.tabs.size}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("${Browser.tabs.size}", fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 12.sp)
         }
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menu") }
@@ -582,14 +583,31 @@ fun Modifier.dragFab(key: String, area: androidx.compose.ui.unit.IntSize, endAnc
 @Composable
 fun DownloadFab(tab: Tab, modifier: Modifier) {
     val n = tab.media.size
-    FloatingActionButton(
-        onClick = { Browser.grabOpen = true },
-        modifier = modifier,
-        containerColor = if (n > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = if (n > 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        BadgedBox(badge = { if (n > 0) Badge { Text(if (n > 99) "99+" else "$n") } }) {
-            Icon(Icons.Filled.Download, contentDescription = "Download from this page")
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(14.dp)
+    Box(modifier.size(48.dp)) {
+        Box(
+            Modifier.fillMaxSize().clip(shape).background(cs.surfaceContainerHigh)
+                .border(BorderStroke(1.dp, cs.onSurface.copy(alpha = 0.12f)), shape)
+                .clickable { Browser.grabOpen = true },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Download, contentDescription = "Download from this page", modifier = Modifier.size(20.dp),
+                tint = if (n > 0) cs.onSurface else cs.onSurfaceVariant,
+            )
+        }
+        if (n > 0) {
+            Box(
+                Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                    .clip(RoundedCornerShape(6.dp)).background(cs.onSurface).padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (n > 99) "99+" else "$n", fontSize = 11.sp, color = cs.background,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                )
+            }
         }
     }
 }
@@ -764,14 +782,14 @@ fun HomePage(tab: Tab) {
 fun NetIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, on: Boolean, onTap: () -> Unit, onHold: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(
-        Modifier.size(38.dp).clip(androidx.compose.foundation.shape.CircleShape)
+        Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
             .background(if (on) cs.primaryContainer else Color.Transparent)
             .combinedClickable(onClick = onTap, onLongClick = onHold),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon, contentDescription = if (on) "$name is on. Tap to turn off" else "$name is off. Tap to set up",
-            tint = if (on) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.45f), modifier = Modifier.size(22.dp),
+            tint = if (on) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.6f), modifier = Modifier.size(20.dp),
         )
     }
 }

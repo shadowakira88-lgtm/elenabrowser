@@ -214,20 +214,20 @@ fun DownloadsScreen() {
                 }
             }
         }
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clickable { pickDest = true },
-            colors = CardDefaults.cardColors(containerColor = cs.surfaceContainer),
+        Row(
+            Modifier.fillMaxWidth().height(48.dp).clickable { pickDest = true }.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Cloud, contentDescription = null, tint = cs.primary)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("New downloads are saved to", fontSize = 12.sp, color = cs.onSurfaceVariant)
-                    Text(Prefs.s.dest.label(), fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                Text("Change", color = cs.primary, fontSize = 13.sp)
-            }
+            Text("Saving to", fontSize = 13.sp, color = cs.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                Prefs.s.dest.label(), fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(12.dp))
+            Text("Change", color = cs.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
+        androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = cs.outlineVariant)
         if (!Perm.hasStorage(ctx)) {
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -242,8 +242,17 @@ fun DownloadsScreen() {
         if (sorted.isEmpty()) {
             Text("No downloads yet. Turn on the Downloader in Settings, open a page and tap the download button.", modifier = Modifier.padding(24.dp), color = cs.onSurfaceVariant)
         }
+        val live = sorted.filter { it.active || it.st == St.PAUSED || it.st == St.FAILED }
+        val rest = sorted.filter { !(it.active || it.st == St.PAUSED || it.st == St.FAILED) }
         LazyColumn(Modifier.fillMaxSize()) {
-            items(sorted, key = { it.id }) { d -> DownloadRow(d) }
+            if (live.isNotEmpty()) {
+                item(key = "h-live") { SectionLabel("In progress") }
+                items(live, key = { it.id }) { d -> DownloadRow(d) }
+            }
+            if (rest.isNotEmpty()) {
+                item(key = "h-rest") { SectionLabel("Finished") }
+                items(rest, key = { it.id }) { d -> DownloadRow(d) }
+            }
         }
     }
     if (pickDest) {
@@ -252,6 +261,14 @@ fun DownloadsScreen() {
             pickDest = false
         }
     }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp),
+    )
 }
 
 @Composable
@@ -264,7 +281,7 @@ private fun DownloadRow(d: DlItem) {
     Row(
         Modifier.fillMaxWidth()
             .then(if (canOpen) Modifier.clickable { openSaved(ctx, d.outs[0]) } else Modifier)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Top,
     ) {
         val saved = if (canOpen) d.outs[0] else null
@@ -273,7 +290,7 @@ private fun DownloadRow(d: DlItem) {
                 value = withContext(Dispatchers.IO) { savedFrame(saved) }
             }
         }
-        Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(cs.surfaceVariant), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(cs.surfaceVariant), contentAlignment = Alignment.Center) {
             if (d.thumb != null) {
                 AsyncImage(model = d.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else if (frame != null) {
@@ -294,21 +311,23 @@ private fun DownloadRow(d: DlItem) {
                     contentDescription = null, tint = cs.onSurfaceVariant,
                 )
             }
+            if (d.progress > 0f && d.st != St.DONE && d.st != St.FAILED) {
+                Box(
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth(d.progress.coerceIn(0f, 1f)).height(3.dp)
+                        .background(if (d.st == St.RUNNING || d.st == St.SENDING) cs.primary else cs.outline),
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(d.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            Text(d.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
             Text(
-                statusText(d), fontSize = 12.sp,
+                statusText(d), fontSize = 12.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                 color = if (d.st == St.FAILED) cs.error else cs.onSurfaceVariant,
             )
-            if (d.st == St.RUNNING || d.st == St.SENDING) {
+            if ((d.st == St.RUNNING || d.st == St.SENDING) && d.progress <= 0f) {
                 Spacer(Modifier.height(6.dp))
-                if (d.progress > 0f) LinearProgressIndicator(progress = { d.progress }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            } else if ((d.st == St.PAUSED || d.st == St.WAITING) && d.progress > 0f) {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(progress = { d.progress }, modifier = Modifier.fillMaxWidth(), color = cs.outline)
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp))
             }
             if (d.err != null && (d.st == St.FAILED || d.st == St.WAITING)) {
                 Text(d.err, fontSize = 11.sp, color = if (d.st == St.FAILED) cs.error else cs.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
